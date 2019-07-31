@@ -328,6 +328,8 @@ enum dsi_dyn_clk_feature_type {
  * @DSI_CMD_SET_CUSTOM_ON:		   Custom DCS ON command
  * @DSI_CMD_SET_ROI_PRE:                   Panel ROI pre command
  * @DSI_CMD_SET_ROI_POST:                  Panel ROI post command
+ * @DSI_CMD_SET_HBM_ON:                    Turning HBM on
+ * @DSI_CMD_SET_HBM_OFF:                   Turning HBM off
  * @DSI_CMD_SET_MAX
  */
 enum dsi_cmd_set_type {
@@ -378,6 +380,8 @@ enum dsi_cmd_set_type {
 	DSI_CMD_SET_CUSTOM_ON,
 	DSI_CMD_SET_ROI_PRE,
 	DSI_CMD_SET_ROI_POST,
+	DSI_CMD_SET_HBM_ON,
+	DSI_CMD_SET_HBM_OFF,
 	DSI_CMD_SET_MAX
 };
 
