@@ -976,10 +976,7 @@ int dsi_display_cmd_mipi_transfer(struct dsi_display *display,
 	cmd.last_command = true;
 
 	flags |= DSI_CTRL_CMD_FETCH_MEMORY | DSI_CTRL_CMD_CUSTOM_DMA_SCHED;
-	if (flags & DSI_CTRL_CMD_READ)
-		rc = dsi_ctrl_cmd_transfer_rx(m_ctrl->ctrl, &cmd, flags);
-	else
-		rc = dsi_ctrl_cmd_transfer(m_ctrl->ctrl, &cmd, false);
+	//rc = dsi_ctrl_cmd_transfer(m_ctrl->ctrl, &flags);
 
 	if (((flags & DSI_CTRL_CMD_READ) && rc <= 0) ||
 		(!(flags & DSI_CTRL_CMD_READ) && rc))
