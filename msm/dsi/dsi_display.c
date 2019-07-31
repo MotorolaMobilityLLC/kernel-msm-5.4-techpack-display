@@ -953,6 +953,7 @@ int dsi_display_cmd_mipi_transfer(struct dsi_display *display,
 {
 	int rc = 0;
 	struct dsi_display_ctrl *m_ctrl;
+	struct dsi_cmd_desc cmd;
 
 	m_ctrl = &display->ctrl[display->cmd_master_idx];
 
@@ -970,8 +971,16 @@ int dsi_display_cmd_mipi_transfer(struct dsi_display *display,
 		return -EPERM;
 	}
 
+	memset(&cmd, 0x00, sizeof(cmd));
+	cmd.msg = *msg;
+	cmd.last_command = true;
+
 	flags |= DSI_CTRL_CMD_FETCH_MEMORY | DSI_CTRL_CMD_CUSTOM_DMA_SCHED;
-	rc = dsi_ctrl_cmd_transfer(m_ctrl->ctrl, msg, &flags);
+	if (flags & DSI_CTRL_CMD_READ)
+		rc = dsi_ctrl_cmd_transfer_rx(m_ctrl->ctrl, &cmd, flags);
+	else
+		rc = dsi_ctrl_cmd_transfer(m_ctrl->ctrl, &cmd, false);
+
 	if (((flags & DSI_CTRL_CMD_READ) && rc <= 0) ||
 		(!(flags & DSI_CTRL_CMD_READ) && rc))
 		DSI_ERR("failed to transfer cmd. rc = %d\n", rc);

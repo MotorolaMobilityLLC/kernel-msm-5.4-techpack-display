@@ -11,6 +11,7 @@
 #include <linux/of_gpio.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/pwm.h>
+#include <linux/string.h>
 #include <video/mipi_display.h>
 #include <linux/spi/spi.h>
 #if IS_ENABLED(CONFIG_MTD)
@@ -26,6 +27,8 @@
 #include "sde_vdc_helper.h"
 #include "sde_hw_catalog.h"
 #include "dsi_hfi.h"
+#include "dsi_display.h"
+
 
 /**
  * topology is currently defined by a set of following 3 values:
@@ -2181,10 +2184,10 @@ static int dsi_panel_parse_panel_cfg(struct dsi_panel *panel)
 	pname = of_get_property(np, "mmi,panel_name", NULL);
 	if (!pname || strlen(pname) == 0) {
 		DSI_WARN("Failed to get mmi,panel_name\n");
-		strlcpy(panel->panel_name, DSI_PANEL_UNKNOWN_PANEL_NAME,
+		strscpy(panel->panel_name, DSI_PANEL_UNKNOWN_PANEL_NAME,
 				sizeof(panel->panel_name));
 	} else
-		strlcpy(panel->panel_name, pname, sizeof(panel->panel_name));
+		strscpy(panel->panel_name, pname, sizeof(panel->panel_name));
 
 	DSI_DEBUG("esd_utage_enable=%d\n", panel->esd_utag_enable);
 
@@ -4873,6 +4876,8 @@ static void dsi_panel_setup_vm_ops(struct dsi_panel *panel, bool trusted_vm_env)
 		panel->panel_ops.parse_power_cfg = dsi_panel_parse_power_cfg;
 		panel->panel_ops.trigger_esd_attack = dsi_panel_trigger_esd_attack;
 	}
+}
+
 static int dsi_panel_parse_mot_panel_config(struct dsi_panel *panel,
 					struct device_node *of_node)
 {
@@ -4914,7 +4919,7 @@ static int dsi_panel_get_pwr_mode(struct dsi_panel *panel, u8 *val)
 
 	display = container_of(panel->host, struct dsi_display, host);
 	if (!display) {
-		DSI_ERR("failed to retrieve display handle\n", display);
+		DSI_ERR("failed to retrieve display handle\n");
 		rc = -EINVAL;
 		goto end;
 	}
@@ -4924,7 +4929,6 @@ static int dsi_panel_get_pwr_mode(struct dsi_panel *panel, u8 *val)
 
 	cmd.msg.type = MIPI_DSI_DCS_READ;
 	cmd.last_command = 1;
-	cmd.msg.flags = MIPI_DSI_MSG_LASTCOMMAND;
 	cmd.msg.channel = 0;
 
 	cmd.msg.tx_len = 1;
@@ -4943,6 +4947,21 @@ end:
 
 }
 
+static int dsi_panel_trigger_panel_dead_event(struct dsi_panel *panel)
+{
+	bool panel_dead;
+	struct drm_event event;
+	struct dsi_display *dsi_display = container_of(panel->host, struct dsi_display, host);
+	struct drm_connector *drm_conn = dsi_display->drm_conn;
+
+	panel_dead = true;
+	event.type = DRM_EVENT_PANEL_DEAD;
+	event.length = sizeof(u32);
+	msm_mode_object_event_notify(&drm_conn->base,
+			drm_conn->dev, &event, (u8 *)&panel_dead);
+
+	return 0;
+}
 struct dsi_panel *dsi_panel_get(struct device *parent,
 				struct device_node *of_node,
 				struct device_node *parser_node,
@@ -7501,6 +7520,7 @@ int dsi_panel_enable(struct dsi_panel *panel)
 		if (pwr_mode != panel->disp_on_chk_val) {
 			DSI_ERR("%s: Read Pwr_mode=0%x is not matched with expected value =0x%x\n",
 				__func__, pwr_mode, panel->disp_on_chk_val);
+			dsi_panel_trigger_panel_dead_event(panel);
 		} else
 			DSI_INFO("-. Pwr_mode(0x0A) = 0x%x\n", pwr_mode);
 	} else
