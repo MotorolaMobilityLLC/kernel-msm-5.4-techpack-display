@@ -387,6 +387,7 @@ struct dsi_display {
 	atomic_t cmd_seq_no;
 
 	bool enabled;
+	bool sysfs_add_done;
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);
