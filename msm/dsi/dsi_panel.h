@@ -605,6 +605,7 @@ struct dsi_panel {
 	int panel_power_cnt;
 	struct msm_param_info curDCModeParaInfo;
 	bool panel_send_cmd;
+	bool esd_first_check;
 };
 
 static inline bool dsi_panel_ulps_feature_enabled(struct dsi_panel *panel)
