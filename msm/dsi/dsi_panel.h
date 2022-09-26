@@ -574,6 +574,7 @@ struct dsi_panel {
        int paramVersion;
 	bool mot_nt37705A_read_cellid;
 	int dc_state;
+	int panel_power_cnt;
 };
 
 static inline bool dsi_panel_ulps_feature_enabled(struct dsi_panel *panel)
