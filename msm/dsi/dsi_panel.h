@@ -532,6 +532,7 @@ struct dsi_panel {
 	struct spi_device *calibration_spi_left;
 	struct spi_device *calibration_spi_right;
 
+	bool need_execute_shutdown;
 	atomic_t esd_recovery_pending;
 	atomic_t ssr_in_progress;
 
