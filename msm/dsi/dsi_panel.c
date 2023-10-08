@@ -895,7 +895,7 @@ static int dsi_panel_dfps_tx_cmd_set(struct dsi_panel *panel,
 		if (async) cmds->msg.flags |= MIPI_DSI_MSG_ASYNC_OVERRIDE;
 		else cmds->msg.flags &= ~MIPI_DSI_MSG_ASYNC_OVERRIDE;
 
-		len = dsi_host_transfer_sub(panel->host, cmds);
+		len = dsi_host_transfer_sub(panel->host, cmds, false);
 		if (len < 0) {
 			rc = len;
 			DSI_ERR("failed to set cmds(%d), rc=%d\n", type, rc);
@@ -1312,7 +1312,7 @@ static int dsi_panel_tx_send_param_cmd(struct dsi_panel *panel,
 		if (state == DSI_CMD_SET_STATE_LP)
 			cmds->msg.flags |= MIPI_DSI_MSG_USE_LPM;
 
-		len = dsi_host_transfer_sub(panel->host, cmds);
+		len = dsi_host_transfer_sub(panel->host, cmds, false);
 		if (len < 0) {
 			rc = len;
 			DSI_ERR("failed to set dsi_panel_tx_send_param_cmd  cmds, rc=%d\n", rc);
@@ -6159,10 +6159,10 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 				"qcom,mdss-dsi-panel-supplier", NULL);
 	if (!pname || strlen(pname) == 0) {
 		DSI_WARN("Failed to get qcom,mdss-dsi-panel-supplier\n");
-		strlcpy(panel->panel_supplier, DSI_PANEL_UNKNOWN_PANEL_NAME,
+		strscpy(panel->panel_supplier, DSI_PANEL_UNKNOWN_PANEL_NAME,
 				sizeof(panel->panel_supplier));
 	} else
-		strlcpy(panel->panel_supplier, pname, sizeof(panel->panel_supplier));
+		strscpy(panel->panel_supplier, pname, sizeof(panel->panel_supplier));
 
 	/*
 	 * Set panel type to LCD as default.
@@ -8889,7 +8889,7 @@ int dsi_panel_enable(struct dsi_panel *panel)
 
 	ktime_get_real_ts64(&timestampEnd);
 	dts = timespec64_sub(timestampEnd, timestampStart);
-	DSI_INFO("-: no_panel_on_read_support=%d, panel_power_cnt=%d, took %ld ms\n",
+	DSI_INFO("-: no_panel_on_read_support=%d, panel_power_cnt=%d, took %lld ms\n",
 		panel->no_panel_on_read_support, panel->panel_power_cnt, timespec64_to_ns(&dts)/1000000);
 
 	panel->panel_initialized = true;
@@ -9186,7 +9186,7 @@ int dsi_panel_tx_cellid_cmd(struct dsi_panel *panel)
 			cmds->ctrl_flags = DSI_CTRL_CMD_READ;
 		}
 
-		len = dsi_host_transfer_sub(panel->host, cmds);
+		len = dsi_host_transfer_sub(panel->host, cmds, false);
 		if (len < 0) {
 			rc = len;
 			DSI_ERR("failed to set DSI_CMD_SET_PANEL_CELLID  cmds, rc=%d\n", rc);
