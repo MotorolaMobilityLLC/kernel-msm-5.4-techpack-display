@@ -645,6 +645,8 @@ int dsi_panel_power_on(struct dsi_panel *panel, bool is_cont_splash)
 	if (gpio_is_valid(panel->reset_config.vio_en_gpio))
 		gpio_set_value(panel->reset_config.vio_en_gpio, 1);
 
+	if (gpio_is_valid(panel->reset_config.vdd_en_gpio))
+		gpio_set_value(panel->reset_config.vdd_en_gpio, 1);
 	pr_info("[drm] dsi_pwr_enable_regulator\n");
 
 	/* avoid reg vote, if disable vote is skipped */
@@ -661,8 +663,7 @@ int dsi_panel_power_on(struct dsi_panel *panel, bool is_cont_splash)
 			}
 		}
 	}
-	if (gpio_is_valid(panel->reset_config.vdd_en_gpio))
-		gpio_set_value(panel->reset_config.vdd_en_gpio, 1);
+
 	mdelay(5);
 	if (gpio_is_valid(panel->reset_config.vci_en_gpio))
 		gpio_set_value(panel->reset_config.vci_en_gpio, 1);
