@@ -1202,7 +1202,7 @@ static int dsi_panel_tx_send_mot_cmd(struct dsi_panel *panel,
 		if (state == DSI_CMD_SET_STATE_LP)
 			cmds->msg.flags |= MIPI_DSI_MSG_USE_LPM;
 
-		len = dsi_host_transfer_sub(panel->host, cmds);
+		len = dsi_host_transfer_sub(panel->host, cmds, false);
 		if (len < 0) {
 			rc = len;
 			DSI_ERR("failed to set dsi_panel_tx_send_mot_cmd  cmds, rc=%d\n", rc);
@@ -9374,10 +9374,10 @@ void set_panelpcdcheck_enable(struct dsi_panel *panel)
 	mutex_lock(&panel->panel_lock);
 	if(panel->panelPcdCheck_enable > 0){
 		printk("Panel pcd check enable\n");
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_ENABLE);
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_ENABLE, false);
 	}else{
 		printk("susan Panel pcd check disable\n");
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_DISABLE);
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_DISABLE, false);
 	}
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_PANEL_PCD_DISABLE cmds, rc=%d\n",
