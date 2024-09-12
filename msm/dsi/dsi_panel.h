@@ -617,6 +617,7 @@ struct dsi_panel {
 	bool esd_first_check;
 	bool check_pcd;
 	int panelPcdCheck_enable;
+	struct sde_partition_refreshrate cur_partition_refreshrate;
 };
 
 static inline bool dsi_panel_ulps_feature_enabled(struct dsi_panel *panel)
@@ -800,6 +801,9 @@ int dsi_panel_set_brightness_prepare_dcs_cmds(struct dsi_panel *panel,
 
 int dsi_panel_set_param(struct dsi_panel *panel,
 			struct msm_param_info *param_info);
+
+int dsi_panel_set_partition_refreshrate(struct dsi_panel *panel,
+				struct sde_partition_refreshrate *prr_info);
 
 void dsi_panel_reset_param(struct dsi_panel *panel);
 
