@@ -52,6 +52,7 @@
 /* Size of the TX command buffer used specifically for non-embedded cmd transfers */
 #define DSI_TX_CMD_BUF_NON_EMBEDDED_SIZE  (SZ_4K * 4)
 #define MAX_PANEL_CELLID      50
+#define MAX_PANEL_PCD_REG_LEN 50
 
 /*
  * DSI Validate Mode modifiers
