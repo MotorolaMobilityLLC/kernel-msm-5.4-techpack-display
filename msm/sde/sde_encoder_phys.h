@@ -24,7 +24,7 @@
 #define SDE_ENCODER_NAME_MAX	16
 
 /* wait for at most 2 vsync for lowest refresh rate (24hz) */
-#define DEFAULT_KICKOFF_TIMEOUT_MS		84
+#define DEFAULT_KICKOFF_TIMEOUT_MS		1001
 
 /* wait for 10100 ms as input HW-fence signal may take up to 10 seconds */
 #define HWFENCE_KICKOFF_TIMEOUT_MS		10100
