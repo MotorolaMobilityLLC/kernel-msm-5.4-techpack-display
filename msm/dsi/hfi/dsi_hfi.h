@@ -38,9 +38,13 @@ struct dsi_value_to_prop_lookup {
  * struct dsi_panel_init_caps - contains properties to be sent as part of
  * HFI_COMMAND_PANEL_INIT_PANEL_CAPS
  * @num_timing_modes:               HFI_PROPERTY_PANEL_TIMING_MODE_COUNT
+ * @dcs_cmd_tx_buf_dva:             HFI_PROPERTY_PANEL_DCS_CMD_TX_BUF_DVA
+ * @dcs_cmd_tx_buf_iova:            HFI_PROPERTY_PANEL_DCS_CMD_TX_BUF_IOVA
  */
 struct dsi_panel_init_caps {
 	u32 num_timing_modes;
+	u64 dcs_cmd_tx_buf_dva;
+	u64 dcs_cmd_tx_buf_iova;
 };
 
 /**
@@ -124,6 +128,7 @@ struct dsi_hfi_phy_timings_payload {
  * running_hfi_offset:              offset of pointer in hfi mapped buffer
  * payload:                         panel cmd information
  * phy_timings_payload:             DSI PHY panel tmgs info
+ * compression_rc_override:         Custom RC parameters for compression, if applicable
  */
 struct dsi_panel_timing_caps {
 	u32 panel_index;
@@ -138,6 +143,8 @@ struct dsi_panel_timing_caps {
 	u32 running_hfi_offset;
 	struct dsi_hfi_per_cmd_type_payload payload;
 	struct dsi_hfi_phy_timings_payload phy_timings_payload;
+	bool rc_override_enabled;
+	struct hfi_panel_compression_rc_override rc_override;
 };
 
 /**
@@ -297,5 +304,17 @@ int dsi_hfi_misr_setup(struct dsi_display *display);
  * Return: error code.
  */
 int dsi_hfi_misr_read(struct dsi_display *display);
+
+/**
+ * dsi_hfi_host_transfer_sub() - transfers DSI commands from host to DCP
+ * @host:                pointer to the DSI mipi host device
+ * @cmd:                 DSI command to be transferred
+ *
+ * This function handles the transfer of DSI commands to the Display Control
+ * Processor (DCP) via the Hardware-Firmware Interface (HFI).
+ *
+ * Return: 0 on success, negative error code on failure
+ */
+int dsi_hfi_host_transfer_sub(struct mipi_dsi_host *host, struct dsi_cmd_desc *cmd);
 
 #endif

@@ -5820,6 +5820,7 @@ static void _sde_get_hw_caps_for_monaco(struct sde_mdss_cfg *sde_cfg, uint32_t h
 	sde_cfg->ts_prefill_rev = 2;
 	sde_cfg->ctl_rev = SDE_CTL_CFG_VERSION_1_0_0;
 	sde_cfg->sui_block_xin_mask = 0x1;
+	set_bit(SDE_FEATURE_EPT, sde_cfg->features);
 }
 
 static void _sde_get_hw_caps_for_lahaina(struct sde_mdss_cfg *sde_cfg, uint32_t hw_rev)
@@ -6834,8 +6835,8 @@ static int sde_hw_check_ssip_fuse(struct drm_device *dev, struct sde_mdss_cfg *s
 		disable = (fuse & BIT(1)) >> 1;
 		polarity = fuse & BIT(0);
 	} else if (IS_CANOE_TARGET(sde_cfg->hw_rev)) {
-		disable = (fuse & BIT(2)) >> 2;
-		polarity = (fuse & BIT(0));
+		disable = (fuse & BIT(5)) >> 5;
+		polarity = (fuse & BIT(3)) >> 3;
 	} else {
 		sde_cfg->ssip_allowed = false;
 		return 0;
