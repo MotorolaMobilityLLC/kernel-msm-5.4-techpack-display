@@ -9,7 +9,9 @@
 #include <linux/atomic.h>
 #include <linux/delay.h>
 #include <linux/ktime.h>
+#if IS_ENABLED(CONFIG_QTI_HFI_CORE)
 #include "hfi_interface.h"
+#endif
 
 #define HFI_AD_INFO(fmt, ...)  \
 	pr_info("[hfi_ad_info] %s:%d " fmt, __func__, __LINE__, ##__VA_ARGS__)
@@ -239,6 +241,7 @@ static void handle_ssr_start(struct hfi_adapter_t *adapter)
 				adapter->blocking);
 		}
 	}
+	HFI_AD_DEBUG("handling SSR start completed\n");
 }
 
 static void handle_ssr_end(struct hfi_adapter_t *adapter)
@@ -271,6 +274,7 @@ static void handle_ssr_end(struct hfi_adapter_t *adapter)
 		client->process_event(client, HFI_ADAPTER_EVENT_SSR_END,
 			adapter->blocking);
 	}
+	HFI_AD_DEBUG("handling SSR end completed\n");
 }
 
 static void _process_cb_ssr_work(struct kthread_work *work)
@@ -518,6 +522,14 @@ int hfi_adapter_client_register(struct hfi_adapter_t *host, struct hfi_client_t 
 
 	/* Initialize client's packet litener list */
 	INIT_LIST_HEAD(&ctx->packet_listeners.list_ptr);
+
+	/* Initialise shared addr data lock and list */
+	spin_lock_init(&ctx->shared_addr_data.slock);
+	INIT_LIST_HEAD(&ctx->shared_addr_data.list);
+
+	/* Initialize sgt shared addr data lock and list */
+	spin_lock_init(&ctx->sgt_addr_data.slock);
+	INIT_LIST_HEAD(&ctx->sgt_addr_data.list);
 
 	ctx->host = host;
 	list_add_tail(&ctx->node, &host->client_list);
@@ -795,12 +807,18 @@ static u32 _hfi_adapter_add_prop_helper(struct hfi_cmdbuf_t *cmd_buf, u32 cmd, u
 	return rc;
 }
 
-int hfi_adapter_add_set_property(struct hfi_cmdbuf_t *cmd_buf, u32 cmd, u32 object_id,
-		enum hfi_payload_type hfi_payload_type, void *payload, u32 size, u32 flags)
+int hfi_adapter_add_set_property(struct hfi_client_t *ctx, struct hfi_cmdbuf_t *cmd_buf, u32 cmd,
+		u32 object_id, enum hfi_payload_type hfi_payload_type, void *payload, u32 size,
+		u32 flags)
 {
 	struct hfi_cmdbuf_t *current_buffer = cmd_buf;
 	u32 packet_id;
 	int rc = 0;
+
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
 
 	current_buffer = _check_attached_buffer(cmd_buf, hfi_payload_type, size);
 	if (!current_buffer)
@@ -812,14 +830,19 @@ int hfi_adapter_add_set_property(struct hfi_cmdbuf_t *cmd_buf, u32 cmd, u32 obje
 	return rc;
 }
 
-int hfi_adapter_add_get_property(struct hfi_cmdbuf_t *cmd_buf, u32 cmd_id,
-		u32 obj_id, enum hfi_payload_type hfi_payload_type,
+int hfi_adapter_add_get_property(struct hfi_client_t *ctx, struct hfi_cmdbuf_t *cmd_buf,
+		u32 cmd_id, u32 obj_id, enum hfi_payload_type hfi_payload_type,
 		void *payload, u32 size, struct hfi_prop_listener *listener, u32 flags)
 {
-	struct hfi_client_t *ctx;
 	struct hfi_cmdbuf_t *current_buffer = cmd_buf;
+	struct hfi_client_t *buff_client_ctx;
 	u32 packet_id;
 	int rc = 0;
+
+	if (!ctx || !cmd_buf) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
 
 	current_buffer = _check_attached_buffer(cmd_buf, hfi_payload_type, size);
 	if (!current_buffer)
@@ -832,7 +855,7 @@ int hfi_adapter_add_get_property(struct hfi_cmdbuf_t *cmd_buf, u32 cmd_id,
 		return rc;
 	}
 
-	ctx = cmd_buf->ctx;
+	buff_client_ctx = cmd_buf->ctx;
 
 	/* Create new listener_list structure to insert. */
 	struct listener_list *listener_entry = kmalloc(sizeof(struct listener_list), GFP_KERNEL);
@@ -846,18 +869,24 @@ int hfi_adapter_add_get_property(struct hfi_cmdbuf_t *cmd_buf, u32 cmd_id,
 	listener_entry->listener_obj = listener;
 
 	/* Add listener based on packet obj_id  */
-	list_add_tail(&listener_entry->list_ptr, &ctx->packet_listeners.list_ptr);
+	list_add_tail(&listener_entry->list_ptr,
+			&buff_client_ctx->packet_listeners.list_ptr);
 
 	return rc;
 }
 
-int hfi_adapter_add_prop_array(struct hfi_cmdbuf_t *cmd_buf, u32 cmd,
+int hfi_adapter_add_prop_array(struct hfi_client_t *ctx, struct hfi_cmdbuf_t *cmd_buf, u32 cmd,
 		u32 object_id, enum hfi_payload_type payload_type,
 		struct hfi_kv_pairs *payload, u32 cnt, u32 size)
 {
 	struct hfi_cmdbuf_t *current_buffer = cmd_buf;
 	u32 packet_id;
 	int rc = 0;
+
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
 
 	if (!payload) {
 		HFI_AD_ERROR("payload not provided\n");
@@ -921,7 +950,7 @@ static void _release_tx_buffers(struct hfi_cmdbuf_t *cmd_buf)
 	_hfi_clear_buffer(cmd_buf);
 }
 
-int hfi_adapter_set_cmd_buf(struct hfi_cmdbuf_t *cmd_buf)
+int hfi_adapter_set_cmd_buf(struct hfi_client_t *ctx, struct hfi_cmdbuf_t *cmd_buf)
 {
 	u32 num_buffers = 1;
 	struct hfi_core_cmds_buf_desc *buff_arr[MAX_BUFFERS];
@@ -930,7 +959,7 @@ int hfi_adapter_set_cmd_buf(struct hfi_cmdbuf_t *cmd_buf)
 	struct hfi_cmdbuf_t *buf_entry;
 	u32 i = 1;
 
-	if (!cmd_buf || !cmd_buf->ctx) {
+	if (!cmd_buf || !cmd_buf->ctx || !ctx) {
 		HFI_AD_ERROR("Invalid client ctx\n");
 		return -EINVAL;
 	}
@@ -976,7 +1005,7 @@ int hfi_adapter_set_cmd_buf(struct hfi_cmdbuf_t *cmd_buf)
 	return rc;
 }
 
-int hfi_adapter_set_cmd_buf_blocking(struct hfi_cmdbuf_t *cmd_buf)
+int hfi_adapter_set_cmd_buf_blocking(struct hfi_client_t *ctx, struct hfi_cmdbuf_t *cmd_buf)
 {
 	struct hfi_adapter_t *host;
 	int rc;
@@ -988,7 +1017,7 @@ int hfi_adapter_set_cmd_buf_blocking(struct hfi_cmdbuf_t *cmd_buf)
 	u32 num_buffers = 1;
 	u32 i = 0;
 
-	if (!cmd_buf || !cmd_buf->ctx) {
+	if (!cmd_buf || !cmd_buf->ctx || !ctx) {
 		HFI_AD_ERROR("Invalid client ctx\n");
 		return -EINVAL;
 	}
@@ -1158,7 +1187,7 @@ int hfi_adapter_unpack_cmd_buf(struct hfi_client_t *ctx, struct hfi_cmdbuf_t *cm
 	return ret;
 }
 
-int hfi_adapter_release_cmd_buf(struct hfi_cmdbuf_t *cmd_buf)
+int hfi_adapter_release_cmd_buf(struct hfi_client_t *ctx, struct hfi_cmdbuf_t *cmd_buf)
 {
 	struct list_head *pos, *updated_pos;
 	struct hfi_cmdbuf_t *buf_entry;
@@ -1166,7 +1195,7 @@ int hfi_adapter_release_cmd_buf(struct hfi_cmdbuf_t *cmd_buf)
 	int i = 0;
 	int rc = 0;
 
-	if (!cmd_buf) {
+	if (!cmd_buf || !ctx) {
 		HFI_AD_ERROR("invalid param\n");
 		return -EINVAL;
 	}
@@ -1247,9 +1276,42 @@ void hfi_adapter_deinit(struct hfi_client_t *ctx)
 	HFI_AD_DEBUG("Freeing %d buffers on close\n", i);
 }
 
-int hfi_adapter_buffer_alloc(struct hfi_shared_addr_map *addr_map)
+static int remove_addr_map_node(struct hfi_fw_shared_addr_info *addr_map_list, unsigned long iova)
+{
+	bool found = false;
+	struct hfi_shared_addr_map *addr_map_pos, *addr_map_next;
+
+	if (!iova) {
+		HFI_AD_ERROR("invalid input param\n");
+		return -EINVAL;
+	}
+
+	spin_lock(&addr_map_list->slock);
+	list_for_each_entry_safe(addr_map_pos, addr_map_next, &addr_map_list->list, node) {
+		if (addr_map_pos->alloc_info.mapped_iova == iova) {
+			list_del(&addr_map_pos->node);
+			found = true;
+			break;
+		}
+	}
+	spin_unlock(&addr_map_list->slock);
+
+	if (!found) {
+		HFI_AD_ERROR("failed to find entry to delete (IOVA: %lx)\n", iova);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+int hfi_adapter_buffer_alloc(struct hfi_client_t *ctx, struct hfi_shared_addr_map *addr_map)
 {
 	int ret = 0;
+
+	if (!ctx || !addr_map) {
+		HFI_AD_ERROR("invalid client ctx: %d or add_map: %d\n", !ctx, !addr_map);
+		return -EINVAL;
+	}
 
 	if (!addr_map->size) {
 		HFI_AD_ERROR("failed to get shared buffer size\n");
@@ -1272,13 +1334,24 @@ int hfi_adapter_buffer_alloc(struct hfi_shared_addr_map *addr_map)
 		return -EINVAL;
 	}
 
+	INIT_LIST_HEAD(&addr_map->node);
+	/* save the details in client context list for possible future ssr sequence cleanup */
+	spin_lock(&ctx->shared_addr_data.slock);
+	list_add_tail(&addr_map->node, &ctx->shared_addr_data.list);
+	spin_unlock(&ctx->shared_addr_data.slock);
+
 	return ret;
 }
 
-int hfi_adapter_buffer_dealloc(struct hfi_shared_addr_map *addr_map)
+int hfi_adapter_buffer_dealloc(struct hfi_client_t *ctx, struct hfi_shared_addr_map *addr_map)
 {
 	struct hfi_core_mem_alloc_info *alloc_info = &addr_map->alloc_info;
 	int ret = 0;
+
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
 
 	if (!addr_map->size) {
 		HFI_AD_DEBUG("empty buf\n");
@@ -1294,17 +1367,79 @@ int hfi_adapter_buffer_dealloc(struct hfi_shared_addr_map *addr_map)
 	if (ret)
 		HFI_AD_ERROR("failed to deallocate shared buffer, ret: %d\n", ret);
 
+	/* remove from client context list */
+	ret = remove_addr_map_node(&ctx->shared_addr_data, alloc_info->mapped_iova);
+	if (ret)
+		HFI_AD_ERROR("failed to find entry to delete, ret: %d\n", ret);
+
+	alloc_info->mapped_iova = 0;
+	alloc_info->cpu_va = NULL;
+
 	return ret;
 }
 
-int hfi_adapter_map_sg_table(struct sg_table *sgt, size_t size, unsigned long *mapped_iova)
+int hfi_adapter_map_sg_table(struct hfi_client_t *ctx, struct sg_table *sgt,
+		struct hfi_shared_addr_map *addr_map)
 {
-	return hfi_core_map_sg_table(sgt, size, mapped_iova,
+	int ret = 0;
+
+	if (!ctx || !sgt) {
+		HFI_AD_ERROR("invalid client ctx: %d or sgt: %d\n", !ctx, !sgt);
+		return -EINVAL;
+	}
+
+	addr_map->sgt = sgt;
+	addr_map->aligned_size = ALIGN(addr_map->size, HFI_CORE_IOMMU_MAP_SIZE_ALIGNMENT);
+	ret = hfi_core_map_sg_table(&addr_map->alloc_info, sgt, addr_map->aligned_size,
 		HFI_CORE_MMAP_READ | HFI_CORE_MMAP_WRITE);
+	if (ret) {
+		HFI_AD_ERROR("failed to map sg table to iova, ret:%d\n", ret);
+		return ret;
+	}
+	addr_map->remote_addr = addr_map->alloc_info.mapped_iova;
+
+	/* save the details in client context list for possible future ssr sequence cleanup */
+	INIT_LIST_HEAD(&addr_map->node);
+	spin_lock(&ctx->sgt_addr_data.slock);
+	list_add_tail(&addr_map->node, &ctx->sgt_addr_data.list);
+	spin_unlock(&ctx->sgt_addr_data.slock);
+
+	return ret;
 }
 
-size_t hfi_adapter_get_shared_mem_allocated_size(struct hfi_shared_addr_map *addr_map)
+int hfi_adapter_unmap_sg_table(struct hfi_client_t *ctx, unsigned long iova, size_t size)
 {
+	int ret = 0;
+
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
+
+	ret = hfi_core_unmap_iova(iova, size);
+	if (ret) {
+		HFI_AD_ERROR("failed to unmap iova, ret:%d\n", ret);
+		return ret;
+	}
+
+	/* remove from client context list */
+	ret = remove_addr_map_node(&ctx->sgt_addr_data, iova);
+	if (ret) {
+		HFI_AD_ERROR("failed to find entry to delete, ret: %d\n", ret);
+		return ret;
+	}
+
+	return ret;
+}
+
+size_t hfi_adapter_get_shared_mem_allocated_size(struct hfi_client_t *ctx,
+		struct hfi_shared_addr_map *addr_map)
+{
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return 0;
+	}
+
 	if (addr_map == NULL) {
 		HFI_AD_ERROR("Invalid parameter, addr_map is NULL\n");
 		return 0;
@@ -1313,9 +1448,132 @@ size_t hfi_adapter_get_shared_mem_allocated_size(struct hfi_shared_addr_map *add
 	return addr_map->alloc_info.size_allocated;
 }
 
-int hfi_adapter_unmap_iova(unsigned long iova, size_t size)
+int hfi_adapter_map_iova(struct hfi_client_t *ctx, struct hfi_shared_addr_map *addr_map)
 {
-	return hfi_core_unmap_iova(iova, size);
+	int ret = 0;
+
+	if (!ctx || !addr_map) {
+		HFI_AD_ERROR("invalid client ctx: %d or addr_map: %d\n", !ctx, !addr_map);
+		return -EINVAL;
+	}
+
+	ret = hfi_core_map_iova(&addr_map->alloc_info, HFI_CORE_MMAP_READ | HFI_CORE_MMAP_WRITE);
+	if (ret) {
+		HFI_AD_ERROR("failed to map iova, ret:%d\n", ret);
+		return ret;
+	}
+
+	return ret;
+}
+
+int hfi_adapter_unmap_iova(struct hfi_client_t *ctx, unsigned long iova, size_t size)
+{
+	int ret = 0;
+
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
+
+	ret = hfi_core_unmap_iova(iova, size);
+	if (ret) {
+		HFI_AD_ERROR("failed to unmap iova, ret:%d\n", ret);
+		return ret;
+	}
+
+	return ret;
+}
+
+int hfi_adapter_ssr_unmap_device_addr(struct hfi_client_t *ctx)
+{
+	int ret = 0;
+	struct hfi_shared_addr_map *addr_map_pos, *addr_map_next;
+
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
+
+	/* unmap device address for shared memory */
+	list_for_each_entry_safe(addr_map_pos, addr_map_next,
+			&ctx->shared_addr_data.list, node) {
+		if (!addr_map_pos || !addr_map_pos->alloc_info.mapped_iova)
+			continue;
+
+		ret = hfi_core_unmap_iova(addr_map_pos->alloc_info.mapped_iova,
+			addr_map_pos->alloc_info.size_allocated);
+		if (ret) {
+			HFI_AD_ERROR(
+				"failed to unmap shared buffer at iova: 0x%lx, ret: %d\n",
+				addr_map_pos->alloc_info.mapped_iova, ret);
+			return -EINVAL;
+		}
+	}
+
+	/* unmap device address for sgt table shared memory */
+	list_for_each_entry_safe(addr_map_pos, addr_map_next,
+			&ctx->sgt_addr_data.list, node) {
+		if (!addr_map_pos || !addr_map_pos->alloc_info.mapped_iova)
+			continue;
+
+		ret = hfi_core_unmap_iova(addr_map_pos->alloc_info.mapped_iova,
+			addr_map_pos->alloc_info.size_allocated);
+		if (ret) {
+			HFI_AD_ERROR(
+				"failed to unmap sgt shared buffer at iova: 0x%lx, ret: %d\n",
+				addr_map_pos->alloc_info.mapped_iova, ret);
+			return -EINVAL;
+		}
+	}
+
+	return ret;
+}
+
+int hfi_adapter_ssr_map_device_addr(struct hfi_client_t *ctx)
+{
+	int ret = 0;
+	struct hfi_shared_addr_map *addr_map_pos, *addr_map_next;
+
+	if (!ctx) {
+		HFI_AD_ERROR("invalid client\n");
+		return -EINVAL;
+	}
+
+	/* re-map device address for shared memory */
+	list_for_each_entry_safe(addr_map_pos, addr_map_next,
+			&ctx->shared_addr_data.list, node) {
+		if (!addr_map_pos || !addr_map_pos->alloc_info.mapped_iova)
+			continue;
+
+		ret = hfi_core_map_iova(&addr_map_pos->alloc_info,
+			HFI_CORE_MMAP_READ | HFI_CORE_MMAP_WRITE);
+		if (ret) {
+			HFI_AD_ERROR(
+				"failed to map shared buffer at iova: 0x%lx, ret: %d\n",
+				addr_map_pos->alloc_info.mapped_iova, ret);
+			return -EINVAL;
+		}
+		addr_map_pos->remote_addr = addr_map_pos->alloc_info.mapped_iova;
+	}
+
+	/* re-map device address for sgt table shared memory */
+	list_for_each_entry_safe(addr_map_pos, addr_map_next,
+			&ctx->sgt_addr_data.list, node) {
+		if (!addr_map_pos || !addr_map_pos->alloc_info.mapped_iova)
+			continue;
+
+		ret = hfi_core_map_sg_table(&addr_map_pos->alloc_info, addr_map_pos->sgt,
+			addr_map_pos->aligned_size, HFI_CORE_MMAP_READ | HFI_CORE_MMAP_WRITE);
+		if (ret) {
+			HFI_AD_ERROR(
+				"failed to map sgt shared buffer at iova: 0x%lx, ret: %d\n",
+				addr_map_pos->alloc_info.mapped_iova, ret);
+			return -EINVAL;
+		}
+		addr_map_pos->remote_addr = addr_map_pos->alloc_info.mapped_iova;
+	}
+
+	return ret;
 }
 
 int hfi_adapter_release_all_cmd_bufs(struct hfi_client_t *client)
@@ -1345,7 +1603,7 @@ int hfi_adapter_release_all_cmd_bufs(struct hfi_client_t *client)
 			atomic_inc(&cmd_buf->buffer_send_done);
 			continue;
 		}
-		ret = hfi_adapter_release_cmd_buf(cmd_buf);
+		ret = hfi_adapter_release_cmd_buf(client, cmd_buf);
 		if (ret != 0) {
 			HFI_AD_ERROR("failed to hfi_adapter_release_cmd_buf, ret: %d\n", ret);
 			continue;

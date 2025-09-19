@@ -71,11 +71,11 @@ static int _dsi_display_hfi_process_ssr_start(struct hfi_client_t *hfi_client)
 		return -EINVAL;
 	}
 
-	if (!display_hfi->shared_addr_map)
-		DSI_DEBUG("shared addr map is null\n");
-	else if (display_hfi->shared_addr_map->remote_addr ||
-			display_hfi->shared_addr_map->local_addr)
-		hfi_adapter_buffer_dealloc(display_hfi->shared_addr_map);
+	rc = hfi_adapter_ssr_unmap_device_addr(hfi_client);
+	if (rc) {
+		DSI_ERR("failed to unmap fw mapped buffers, rc: %d\n", rc);
+		return rc;
+	}
 
 	rc = hfi_adapter_release_all_cmd_bufs(hfi_client);
 	if (rc) {
@@ -95,6 +95,12 @@ static int _dsi_display_hfi_process_ssr_end(struct hfi_client_t *hfi_client)
 	if (!display) {
 		DSI_ERR("invalid display\n");
 		return -EINVAL;
+	}
+
+	rc = hfi_adapter_ssr_map_device_addr(hfi_client);
+	if (rc) {
+		DSI_ERR("failed to map fw mapped buffers, rc: %d\n", rc);
+		return rc;
 	}
 
 	rc = dsi_hfi_panel_init(display, display->panel);
@@ -144,7 +150,7 @@ int dsi_hfi_process_cmd_buf(struct hfi_client_t *hfi_client, struct hfi_cmdbuf_t
 		return rc;
 	}
 
-	rc = hfi_adapter_release_cmd_buf(cmd_buf);
+	rc = hfi_adapter_release_cmd_buf(hfi_client, cmd_buf);
 	if (rc)
 		DSI_ERR("[WARNING] Failed to release command buffer\n");
 
@@ -187,7 +193,8 @@ int dsi_hfi_misr_setup(struct dsi_display *display)
 	misr_data.frame_count = display->misr_frame_count;
 	misr_data.module_type = HFI_DEBUG_MISR_DSI;
 
-	rc = hfi_adapter_add_set_property(cmd_buf, HFI_COMMAND_DEBUG_MISR_SETUP, obj_id,
+	rc = hfi_adapter_add_set_property(display_hfi->hfi_client, cmd_buf,
+					HFI_COMMAND_DEBUG_MISR_SETUP, obj_id,
 					HFI_PAYLOAD_TYPE_U32_ARRAY, &misr_data,
 					sizeof(misr_data), HFI_HOST_FLAGS_NONE);
 	if (rc) {
@@ -196,7 +203,7 @@ int dsi_hfi_misr_setup(struct dsi_display *display)
 	}
 
 	DSI_DEBUG("misr_setup: sending cmd buf\n");
-	rc = hfi_adapter_set_cmd_buf(cmd_buf);
+	rc = hfi_adapter_set_cmd_buf(display_hfi->hfi_client, cmd_buf);
 	SDE_EVT32(obj_id, HFI_COMMAND_DEBUG_MISR_SETUP, rc, SDE_EVTLOG_FUNC_CASE1);
 	if (rc)
 		DSI_ERR("Failed to send misr_setup command\n");
@@ -267,7 +274,8 @@ int dsi_hfi_misr_read(struct dsi_display *display)
 	misr_read.display_id = obj_id;
 	misr_read.module_type = HFI_DEBUG_MISR_DSI;
 
-	rc = hfi_adapter_add_get_property(cmd_buf, HFI_COMMAND_DEBUG_MISR_READ, obj_id,
+	rc = hfi_adapter_add_get_property(display_hfi->hfi_client, cmd_buf,
+			HFI_COMMAND_DEBUG_MISR_READ, obj_id,
 			HFI_PAYLOAD_TYPE_U32_ARRAY, &misr_read, sizeof(misr_read),
 			&display->hfi_cb_obj, (HFI_HOST_FLAGS_RESPONSE_REQUIRED |
 			HFI_HOST_FLAGS_NON_DISCARDABLE));
@@ -275,7 +283,7 @@ int dsi_hfi_misr_read(struct dsi_display *display)
 		DSI_ERR("Failed to add MISR read command\n");
 
 	SDE_EVT32(drm_conn->base.id, obj_id, HFI_COMMAND_DEBUG_MISR_READ, SDE_EVTLOG_FUNC_CASE1);
-	rc = hfi_adapter_set_cmd_buf_blocking(cmd_buf);
+	rc = hfi_adapter_set_cmd_buf_blocking(display_hfi->hfi_client, cmd_buf);
 	SDE_EVT32(drm_conn->base.id, obj_id, HFI_COMMAND_DEBUG_MISR_READ, rc,
 			SDE_EVTLOG_FUNC_CASE2);
 
@@ -382,7 +390,6 @@ int dsi_display_hfi_setup_hfi(struct dsi_display *display, struct hfi_adapter_t 
 	}
 
 	display->dsi_hfi_info = display_hfi;
-	display_hfi->tx_cmd_buf_dva = 0;
 	display_hfi->tx_cmd_buf_fill_level = 0;
 	display->hfi_cb_obj.hfi_prop_handler = dsi_hfi_prop_handler;
 	display_hfi->hfi_adapter = hfi_host;
@@ -447,21 +454,21 @@ int dsi_display_hfi_send_cmd_buf(struct dsi_display *display,
 	}
 
 	if (flags & HFI_HOST_FLAGS_RESPONSE_REQUIRED) {
-		rc = hfi_adapter_add_get_property(cmd_buf, hfi_cmd, obj_id, hfi_payload_type,
-			payload, payload_size, &display->hfi_cb_obj, flags);
+		rc = hfi_adapter_add_get_property(hfi_client, cmd_buf, hfi_cmd, obj_id,
+			hfi_payload_type, payload, payload_size, &display->hfi_cb_obj, flags);
 		if (rc)
 			DSI_ERR("could not set property for hfi_cmd 0x%x\n", hfi_cmd);
 
 		SDE_EVT32(obj_id, hfi_cmd, SDE_EVTLOG_FUNC_CASE1);
-		rc = hfi_adapter_set_cmd_buf_blocking(cmd_buf);
+		rc = hfi_adapter_set_cmd_buf_blocking(hfi_client, cmd_buf);
 		SDE_EVT32(obj_id, hfi_cmd, rc, SDE_EVTLOG_FUNC_CASE2);
 	} else {
-		rc = hfi_adapter_add_set_property(cmd_buf, hfi_cmd, obj_id, hfi_payload_type,
-			payload, payload_size, flags);
+		rc = hfi_adapter_add_set_property(hfi_client, cmd_buf, hfi_cmd, obj_id,
+			hfi_payload_type, payload, payload_size, flags);
 		if (rc)
 			DSI_ERR("could not set property for hfi_cmd 0x%x\n", hfi_cmd);
 
-		rc = hfi_adapter_set_cmd_buf(cmd_buf);
+		rc = hfi_adapter_set_cmd_buf(hfi_client, cmd_buf);
 		SDE_EVT32(obj_id, hfi_cmd, rc, SDE_EVTLOG_FUNC_CASE3);
 	}
 
@@ -481,7 +488,7 @@ int dsi_display_hfi_register_pwr_supplies(struct dsi_display *display)
 	u32 hfi_cmd = HFI_COMMAND_DISPLAY_POWER_REGISTER;
 	int rc = 0;
 
-	if (!display) {
+	if (!display || !display->dsi_hfi_info) {
 		DSI_ERR("invalid display\n");
 		return -EINVAL;
 	}
@@ -493,11 +500,11 @@ int dsi_display_hfi_register_pwr_supplies(struct dsi_display *display)
 	cmd_buf = hfi_adapter_get_cmd_buf(display_hfi->hfi_client, obj_id,
 					  HFI_CMDBUF_TYPE_DISPLAY_INFO_BLOCKING);
 
-	rc = hfi_adapter_add_get_property(cmd_buf, hfi_cmd, obj_id, HFI_PAYLOAD_TYPE_NONE,
-			NULL, 0, &display->hfi_cb_obj,
+	rc = hfi_adapter_add_get_property(display_hfi->hfi_client, cmd_buf, hfi_cmd, obj_id,
+			HFI_PAYLOAD_TYPE_NONE, NULL, 0, &display->hfi_cb_obj,
 			HFI_HOST_FLAGS_RESPONSE_REQUIRED | HFI_HOST_FLAGS_NON_DISCARDABLE);
 
-	rc = hfi_adapter_set_cmd_buf(cmd_buf);
+	rc = hfi_adapter_set_cmd_buf(display_hfi->hfi_client, cmd_buf);
 	SDE_EVT32(obj_id, hfi_cmd, rc, SDE_EVTLOG_FUNC_CASE1);
 
 	if (rc)
@@ -514,7 +521,7 @@ static void hfi_panel_get_mode_res_data(struct dsi_display_mode *mode,
 	timing_caps->res_data.h_front_porch = mode->timing.h_front_porch;
 	timing_caps->res_data.h_back_porch = mode->timing.h_back_porch;
 	timing_caps->res_data.h_sync_skew = mode->timing.h_skew;
-	timing_caps->res_data.h_sync_pulse = mode->timing.h_sync_width;
+	timing_caps->res_data.h_pulse_width = mode->timing.h_sync_width;
 	timing_caps->res_data.v_front_porch = mode->timing.v_front_porch;
 	timing_caps->res_data.v_back_porch = mode->timing.v_back_porch;
 	timing_caps->res_data.v_pulse_width = mode->timing.v_sync_width;
@@ -848,18 +855,18 @@ int dsi_hfi_host_transfer_sub(struct mipi_dsi_host *host, struct dsi_cmd_desc *c
 	/* Get the shared address map for command payload transfer between host and DCP */
 	tx_cmd_buf_map = &display_hfi->tx_cmd_buf_map;
 
-	mem_size = hfi_adapter_get_shared_mem_allocated_size(tx_cmd_buf_map);
+	mem_size = hfi_adapter_get_shared_mem_allocated_size(hfi_client, tx_cmd_buf_map);
 
 	if (!mem_size) {
 		tx_cmd_buf_map->size = SZ_4K;
-		rc = hfi_adapter_buffer_alloc(tx_cmd_buf_map);
+		rc = hfi_adapter_buffer_alloc(hfi_client, tx_cmd_buf_map);
 
-		if (rc || !hfi_adapter_get_shared_mem_allocated_size(tx_cmd_buf_map)) {
+		if (rc || !hfi_adapter_get_shared_mem_allocated_size(hfi_client, tx_cmd_buf_map)) {
 			DSI_ERR("failed to allocate HFI buffer for command payload\n");
 			return -ENOMEM;
 		}
 
-		mem_size = hfi_adapter_get_shared_mem_allocated_size(tx_cmd_buf_map);
+		mem_size = hfi_adapter_get_shared_mem_allocated_size(hfi_client, tx_cmd_buf_map);
 	}
 
 	if (cmd->msg.tx_len > mem_size) {
@@ -911,6 +918,7 @@ static void dsi_hfi_populate_panel_generic_caps(struct dsi_display *display,
 	panel_generic_caps->mdp_trigger_type =
 		dsi_get_panel_trigger_type_helper(panel->host_config.mdp_cmd_trigger);
 	panel_generic_caps->te_mode = panel->host_config.te_mode;
+	panel_generic_caps->dma_sched_line = panel->host_config.dma_sched_line;
 	panel_generic_caps->traffic_mode = dsi_get_panel_traffic_mode_helper(panel);
 	panel_generic_caps->virtual_channel_id = panel->video_config.vc_id;
 	panel_generic_caps->wr_mem_start = panel->cmd_config.wr_mem_start;
@@ -985,6 +993,9 @@ static void dsi_hfi_populate_panel_timing_caps(struct dsi_display *display,
 		return;
 	}
 
+	if (mode->mode_idx != 0)
+		return;
+
 	panel_timing_caps->panel_index = mode->mode_idx;
 	panel_timing_caps->clockrate[0] = HFI_VAL_L32(mode->timing.clk_rate_hz);
 	panel_timing_caps->clockrate[1] = HFI_VAL_H32(mode->timing.clk_rate_hz);
@@ -1045,7 +1056,8 @@ static int dsi_hfi_append_panel_init_caps(struct hfi_cmdbuf_t *buffer,
 		return -EINVAL;
 
 	panel_init_caps.dcs_cmd_tx_buf_dva =
-			display_hfi->tx_cmd_buf_dva + display_hfi->tx_cmd_buf_fill_level;
+			display_hfi->sgt_tx_cmd_buf_map.remote_addr +
+			display_hfi->tx_cmd_buf_fill_level;
 	panel_init_caps.dcs_cmd_tx_buf_iova =
 			display->cmd_buffer_iova + display_hfi->tx_cmd_buf_fill_level;
 
@@ -1093,7 +1105,8 @@ static int dsi_hfi_append_panel_init_caps(struct hfi_cmdbuf_t *buffer,
 
 	payload_size = (kv_count * sizeof(u32)) + kv_size;
 
-	rc = hfi_adapter_add_prop_array(buffer,
+	rc = hfi_adapter_add_prop_array(buffer->ctx,
+				buffer,
 				HFI_COMMAND_PANEL_INIT_PANEL_CAPS,
 				object_id,
 				HFI_PAYLOAD_TYPE_U32,
@@ -1134,6 +1147,7 @@ static int dsi_hfi_append_panel_generic_caps(struct hfi_cmdbuf_t *buffer,
 		{panel_generic_caps.dma_trigger_type, HFI_PROPERTY_PANEL_DMA_TRIGGER},
 		{panel_generic_caps.mdp_trigger_type, HFI_PROPERTY_PANEL_STREAM_TRIGGER},
 		{panel_generic_caps.te_mode, HFI_PROPERTY_PANEL_TE_MODE},
+		{panel_generic_caps.dma_sched_line, HFI_PROPERTY_PANEL_DMA_SCHEDULE_LINE},
 		{panel_generic_caps.traffic_mode, HFI_PROPERTY_PANEL_TRAFFIC_MODE},
 		{panel_generic_caps.virtual_channel_id, HFI_PROPERTY_PANEL_VIRTUAL_CHANNEL_ID},
 		{panel_generic_caps.wr_mem_start, HFI_PROPERTY_PANEL_WR_MEM_START},
@@ -1200,7 +1214,8 @@ static int dsi_hfi_append_panel_generic_caps(struct hfi_cmdbuf_t *buffer,
 
 	payload_size = (kv_count * sizeof(u32)) + kv_size;
 
-	rc = hfi_adapter_add_prop_array(buffer,
+	rc = hfi_adapter_add_prop_array(buffer->ctx,
+				buffer,
 				HFI_COMMAND_PANEL_INIT_GENERIC_CAPS,
 				object_id,
 				HFI_PAYLOAD_TYPE_U32_ARRAY,
@@ -1231,7 +1246,7 @@ static int dsi_hfi_append_panel_timing_caps(struct hfi_cmdbuf_t *buffer,
 	if (!display_hfi)
 		return -EINVAL;
 
-	for (i = 0; i < display->panel->num_timing_nodes; i++) {
+	for (i = 0; i < 1; i++) {
 		u32 kv_count;
 		u32 kv_size = 0;
 		u32 payload_size = 0;
@@ -1310,7 +1325,8 @@ static int dsi_hfi_append_panel_timing_caps(struct hfi_cmdbuf_t *buffer,
 
 		payload_size = (kv_count * sizeof(u32)) + kv_size;
 
-		rc = hfi_adapter_add_prop_array(buffer,
+		rc = hfi_adapter_add_prop_array(buffer->ctx,
+				buffer,
 				HFI_COMMAND_PANEL_INIT_TIMING_MODE_CAPS,
 				object_id,
 				HFI_PAYLOAD_TYPE_U32_ARRAY,
@@ -1364,31 +1380,38 @@ int dsi_hfi_panel_init(struct dsi_display *display, struct dsi_panel *panel)
 		}
 	}
 
-	tx_cmd_buf = to_msm_bo(display->tx_cmd_buf);
-	if (!tx_cmd_buf || !tx_cmd_buf->sgt) {
-		DSI_ERR("Invalid tx command buffer\n");
-		goto error_buff;
+	if (!display_hfi->sgt_tx_cmd_buf_map.remote_addr) {
+		tx_cmd_buf = to_msm_bo(display->tx_cmd_buf);
+		if (!tx_cmd_buf || !tx_cmd_buf->sgt) {
+			DSI_ERR("Invalid tx command buffer\n");
+			goto error_buff;
+		}
+
+		display_hfi->sgt_tx_cmd_buf_map.size = display->cmd_buffer_size;
+		rc = hfi_adapter_map_sg_table(display_hfi->hfi_client, tx_cmd_buf->sgt,
+				&display_hfi->sgt_tx_cmd_buf_map);
+		if (rc) {
+			DSI_ERR("failed to map tx command buffer to FW, rc = %d\n", rc);
+			goto error_buff;
+		}
 	}
 
-	rc = hfi_adapter_map_sg_table(tx_cmd_buf->sgt, display->cmd_buffer_size,
-			&display_hfi->tx_cmd_buf_dva);
-	if (rc) {
-		DSI_ERR("failed to map tx command buffer to FW, rc = %d\n", rc);
-		goto error_buff;
+	if (!display_hfi->shared_addr_map) {
+		addr_map = kvzalloc(sizeof(struct hfi_shared_addr_map), GFP_KERNEL);
+		if (!addr_map) {
+			DSI_ERR("failed to allocate addr_map");
+			goto error_unmap_dva;
+		}
+		display_hfi->shared_addr_map = addr_map;
+
+		addr_map->size = SZ_4K;
+
+		hfi_adapter_buffer_alloc(display_hfi->hfi_client, addr_map);
+		if (!addr_map->remote_addr || !addr_map->local_addr)
+			goto error_addr_map;
+	} else {
+		addr_map = display_hfi->shared_addr_map;
 	}
-
-	addr_map = kvzalloc(sizeof(struct hfi_shared_addr_map), GFP_KERNEL);
-	if (!addr_map) {
-		DSI_ERR("failed to allocate addr_map");
-		goto error_unmap_dva;
-	}
-	display_hfi->shared_addr_map = addr_map;
-
-	addr_map->size = SZ_4K;
-
-	hfi_adapter_buffer_alloc(addr_map);
-	if (!addr_map->remote_addr || !addr_map->local_addr)
-		goto error_addr_map;
 
 	timing_caps_array = kcalloc(panel_init_caps.num_timing_modes,
 					sizeof(struct dsi_panel_timing_caps),
@@ -1398,7 +1421,7 @@ int dsi_hfi_panel_init(struct dsi_display *display, struct dsi_panel *panel)
 
 	dsi_hfi_populate_panel_generic_caps(display, panel, &panel_generic_caps);
 
-	for (i = 0; i < panel_init_caps.num_timing_modes; i++)
+	for (i = 0; i < 1; i++)
 		dsi_hfi_populate_panel_timing_caps(display,
 								&display->modes[i],
 								&timing_caps_array[i],
@@ -1428,7 +1451,7 @@ int dsi_hfi_panel_init(struct dsi_display *display, struct dsi_panel *panel)
 		goto error_array;
 	}
 
-	rc = hfi_adapter_set_cmd_buf(buffer);
+	rc = hfi_adapter_set_cmd_buf(display_hfi->hfi_client, buffer);
 	SDE_EVT32(HFI_COMMAND_PANEL_INIT_PANEL_CAPS, HFI_COMMAND_PANEL_INIT_TIMING_MODE_CAPS,
 			HFI_COMMAND_PANEL_INIT_GENERIC_CAPS, rc, SDE_EVTLOG_FUNC_CASE4);
 	if (rc) {
@@ -1443,12 +1466,14 @@ error_array:
 error_addr_map:
 	kfree(addr_map);
 error_unmap_dva:
-	rc = hfi_adapter_unmap_iova(display_hfi->tx_cmd_buf_dva, display->cmd_buffer_size);
+	rc = hfi_adapter_unmap_iova(display_hfi->hfi_client,
+			display_hfi->sgt_tx_cmd_buf_map.remote_addr,
+			display->cmd_buffer_size);
 	if (rc)
 		DSI_ERR("failed to unmap command buffer from FW\n");
-	display_hfi->tx_cmd_buf_dva = 0;
+	display_hfi->sgt_tx_cmd_buf_map.remote_addr = 0;
 error_buff:
-	rc = hfi_adapter_release_cmd_buf(buffer);
+	rc = hfi_adapter_release_cmd_buf(display_hfi->hfi_client, buffer);
 	if (rc)
 		DSI_ERR("failed to release command buffer\n");
 

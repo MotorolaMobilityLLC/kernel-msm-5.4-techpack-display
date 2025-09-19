@@ -139,6 +139,7 @@ static int _hfi_plane_add_drm_props(struct sde_plane *plane,
 	struct hfi_plane *phfi;
 	struct drm_framebuffer *fb;
 	struct sde_format_extended fmt = {0,};
+	bool format_is_yuv;
 
 	if (!plane || !prop_collector || !pstate)
 		return -EINVAL;
@@ -177,8 +178,8 @@ static int _hfi_plane_add_drm_props(struct sde_plane *plane,
 			(sizeof(u32) * SDE_MAX_PLANES));
 
 	hfi_format = hfi_catalog_get_hfi_format(&fmt);
-	if (HFI_IS_YUV_FORMAT(hfi_format))
-		_sde_plane_setup_csc(plane, pstate);
+	format_is_yuv = HFI_IS_YUV_FORMAT(hfi_format) ? true : false;
+	_sde_plane_setup_csc(plane, pstate, format_is_yuv);
 
 	prop_id = HFI_PROPERTY_LAYER_SRC_FORMAT;
 	hfi_util_u32_prop_helper_add_prop_by_obj(prop_collector, prop_id, phfi->hfi_pipe_id,
@@ -203,6 +204,8 @@ int _sde_hfi_add_base_prop_helper(u32 hfi_prop, struct sde_plane *plane,
 	struct sde_plane_state *state;
 	struct hfi_plane *phfi;
 	struct drm_plane_state *plane_state;
+	struct drm_framebuffer *fb;
+	struct sde_hw_fmt_layout layout;
 
 	if (!plane || !prop_collector || !plane->base.state)
 		return -EINVAL;
@@ -210,6 +213,9 @@ int _sde_hfi_add_base_prop_helper(u32 hfi_prop, struct sde_plane *plane,
 	phfi = to_hfi_plane(plane);
 	state = (struct sde_plane_state *)plane->base.state;
 	plane_state = &pstate->base;
+
+	fb = plane_state->fb;
+	ret = sde_format_populate_layout(pstate->aspace, fb, &layout);
 
 	switch (hfi_prop) {
 	case HFI_PROPERTY_LAYER_ZPOS:
@@ -225,7 +231,8 @@ int _sde_hfi_add_base_prop_helper(u32 hfi_prop, struct sde_plane *plane,
 				phfi->hfi_pipe_id, HFI_VAL_U32, &temp_val, sizeof(u32));
 	case HFI_PROPERTY_LAYER_BG_ALPHA:
 		if (sde_plane_property_is_dirty(plane_state, PLANE_PROP_BG_ALPHA) ||
-				sde_plane_is_cac_enabled(pstate)) {
+				sde_plane_is_cac_enabled(pstate) ||
+				SDE_FORMAT_IS_FSC(layout.format)) {
 			prop_id = HFI_PROPERTY_LAYER_BG_ALPHA;
 			temp_val =  sde_plane_get_property(state, PLANE_PROP_BG_ALPHA);
 			temp_val =  _hfi_plane_scale_alpha(plane->catalog, temp_val);
@@ -344,7 +351,8 @@ static int _hfi_plane_set_props_base(struct sde_plane *plane, u32 disp_id,
 	 * Once all the key value pairs of properties are collected invoke adapter api
 	 * to add all these property array as a single HFI Packet
 	 */
-	ret = hfi_adapter_add_set_property(cmd_buf,
+	ret = hfi_adapter_add_set_property(cmd_buf->ctx,
+			cmd_buf,
 			HFI_COMMAND_DISPLAY_SET_PROPERTY,
 			disp_id,
 			HFI_PAYLOAD_TYPE_U32_ARRAY,
@@ -398,7 +406,8 @@ int hfi_plane_populate_custom_kv_setter_props(struct sde_plane *plane, u32 disp_
 	if (!kv_count)
 		goto end;
 
-	ret = hfi_adapter_add_prop_array(cmd_buf,
+	ret = hfi_adapter_add_prop_array(cmd_buf->ctx,
+			cmd_buf,
 			HFI_COMMAND_DISPLAY_SET_PROPERTY,
 			disp_id,
 			HFI_PAYLOAD_TYPE_U32_ARRAY,
@@ -470,7 +479,8 @@ void hfi_plane_disable(struct hfi_cmdbuf_t *cmd_buf, u32 disp_id, struct sde_pla
 	hfi_util_u32_prop_helper_add_prop(phfi->base_props, prop_id, HFI_VAL_U32_ARRAY,
 			&phfi->hfi_pipe_id, sizeof(u32));
 
-	ret = hfi_adapter_add_set_property(cmd_buf,
+	ret = hfi_adapter_add_set_property(cmd_buf->ctx,
+			cmd_buf,
 			HFI_COMMAND_DISPLAY_SET_PROPERTY,
 			disp_id,
 			HFI_PAYLOAD_TYPE_U32_ARRAY,

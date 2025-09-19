@@ -64,7 +64,6 @@ int hfi_crtc_init(struct sde_crtc *sde_crtc);
  * Return: display ID
  */
 u32 hfi_crtc_get_display_id(struct drm_crtc *crtc, struct drm_crtc_state *crtc_state);
-
 #else
 int hfi_crtc_init(struct sde_crtc *sde_crtc)
 {
@@ -79,6 +78,7 @@ u32 hfi_crtc_get_display_id(struct drm_crtc *crtc, struct drm_crtc_state *crtc_s
 void hfi_crtc_set_pending_enc_mask(struct sde_crtc *sde_crtc, u32 enc_mask)
 {
 }
+
 #endif // IS_ENABLED(CONFIG_MDSS_HFI)
 
 #endif  // _HFI_CRTC_H_
