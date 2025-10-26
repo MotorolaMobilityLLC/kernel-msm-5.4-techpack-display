@@ -1514,12 +1514,14 @@ static void _sde_kms_release_splash_resource(struct sde_kms *sde_kms,
 
 	for (i = 0; i < MAX_SPLASH_DISPLAYS; i++) {
 		splash_display = &sde_kms->splash_data.splash_display[i];
+		if (IS_DISP_OP_HFI(priv->disp_op) && splash_display->cont_splash_enabled)
+			_sde_kms_free_splash_display_data(sde_kms, splash_display);
 		if (splash_display->encoder &&
 				crtc == splash_display->encoder->crtc)
 			break;
 	}
 
-	if (i >= MAX_SPLASH_DISPLAYS)
+	if (i >= MAX_DSI_DISPLAYS || IS_DISP_OP_HFI(priv->disp_op))
 		return;
 
 	if (splash_display->cont_splash_enabled) {
@@ -2372,7 +2374,7 @@ static int _sde_kms_setup_displays(struct drm_device *dev,
 	void *display, *connector;
 	struct sde_cesta_client *cesta_client;
 	int i, max_encoders;
-	int rc = 0;
+	int rc = 0, connector_poll = 0;
 	u32 dsc_count = 0, mixer_count = 0;
 	u32 max_dp_dsc_count, max_dp_mixer_count;
 	char cesta_client_name[32];
@@ -2421,12 +2423,15 @@ static int _sde_kms_setup_displays(struct drm_device *dev,
 			continue;
 		}
 
+		connector_poll = (info.capabilities & MSM_DISPLAY_CAP_HOT_PLUG) ?
+			DRM_CONNECTOR_POLL_HPD : 0;
+
 		connector = sde_connector_init(dev,
 				encoder,
 				0,
 				display,
 				&wb_ops,
-				DRM_CONNECTOR_POLL_HPD,
+				connector_poll,
 				DRM_MODE_CONNECTOR_VIRTUAL, false);
 		if (!IS_ERR_OR_NULL(connector)) {
 			priv->encoders[priv->num_encoders++] = encoder;
@@ -2468,12 +2473,15 @@ static int _sde_kms_setup_displays(struct drm_device *dev,
 			continue;
 		}
 
+		connector_poll = (info.capabilities & MSM_DISPLAY_CAP_HOT_PLUG) ?
+			DRM_CONNECTOR_POLL_HPD : 0;
+
 		connector = sde_connector_init(dev,
 					encoder,
 					dsi_display_get_drm_panel(display),
 					display,
 					&dsi_ops,
-					DRM_CONNECTOR_POLL_HPD,
+					connector_poll,
 					DRM_MODE_CONNECTOR_DSI, false);
 		if (!IS_ERR_OR_NULL(connector)) {
 			priv->encoders[priv->num_encoders++] = encoder;
@@ -2718,9 +2726,11 @@ static int sde_kms_hfi_post_boot(struct sde_kms *sde_kms)
 	struct drm_connector_list_iter conn_iter;
 	struct msm_drm_private *priv;
 	struct drm_plane *plane;
+	struct hfi_catalog_base *hfi_catalog;
 	int ret = 0;
-	int wb_idx = 0;
+	int wb_idx = 0, csc_wb_idx = 0, repro_wb_idx = 0;
 	int dsi_idx = 0;
+	enum wb_opmode opmode;
 
 	if (!sde_kms) {
 		SDE_ERROR("invalid arguments\n");
@@ -2730,18 +2740,30 @@ static int sde_kms_hfi_post_boot(struct sde_kms *sde_kms)
 	dev = sde_kms->dev;
 	priv = dev->dev_private;
 
+	if (sde_kms->hfi_kms)
+		hfi_catalog = sde_kms->hfi_kms->catalog;
+
 	drm_connector_list_iter_begin(dev, &conn_iter);
 	drm_for_each_connector_iter(conn, &conn_iter) {
 		struct sde_connector *sde_conn;
 
 		sde_conn = to_sde_connector(conn);
+		if (sde_conn->reproj_conn)
+			opmode = sde_conn->reproj_conn->type;
 
 		if (sde_conn->connector_type == DRM_MODE_CONNECTOR_VIRTUAL) {
-			sde_connector_setup_obj_id(conn,
-				sde_kms->hfi_kms->catalog->wb_indices[wb_idx++]);
+			if (opmode == WB_DPU)
+				sde_connector_setup_obj_id(conn,
+					hfi_catalog->wb_indices[wb_idx++]);
+			else if (opmode == WB_CSC)
+				sde_connector_setup_obj_id(conn,
+					hfi_catalog->csc_wb_indices[csc_wb_idx++]);
+			else if (opmode == WB_REPRO)
+				sde_connector_setup_obj_id(conn,
+					hfi_catalog->repro_wb_indices[repro_wb_idx++]);
 		} else if (sde_conn->connector_type == DRM_MODE_CONNECTOR_DSI) {
 			sde_connector_setup_obj_id(conn,
-				sde_kms->hfi_kms->catalog->dsi_indices[dsi_idx++]);
+				hfi_catalog->dsi_indices[dsi_idx++]);
 			c_conn = to_sde_connector(conn);
 			c_conn->ops.ctl_init(c_conn->display, priv->hfi_priv);
 			c_conn->ops.ctl_pre_transition(c_conn->display);
@@ -2791,6 +2813,7 @@ static int sde_kms_hfi_boot_init(struct sde_kms *sde_kms)
 		return -EPROBE_DEFER;
 	}
 
+	hfi_kms_send_trace_cfg(sde_kms->hfi_kms, HFI_TRUE);
 	ret = hfi_kms_get_catalog_data(sde_kms->hfi_kms);
 	if (ret) {
 		SDE_ERROR("HFI get catalog data failed\n");
@@ -2907,8 +2930,12 @@ static int _sde_kms_drm_obj_init(struct sde_kms *sde_kms)
 	}
 
 	/* All CRTCs are compatible with all encoders */
-	for (i = 0; i < priv->num_encoders; i++)
+	for (i = 0; i < priv->num_encoders; i++) {
 		priv->encoders[i]->possible_crtcs = (1 << priv->num_crtcs) - 1;
+		if (catalog->max_cwb > 0)
+			priv->encoders[i]->possible_clones =
+				sde_encoder_get_clones(priv->encoders[i]);
+	}
 
 	return 0;
 fail:
@@ -3743,8 +3770,13 @@ out_ctx:
 	if (ret)
 		SDE_ERROR("kms lastclose failed: %d\n", ret);
 
-	if (IS_DISP_OP_HFI(sde_kms_get_disp_op(sde_kms)))
+	if (IS_DISP_OP_HFI(sde_kms_get_disp_op(sde_kms)) && hfi_client) {
 		hfi_adapter_deinit(hfi_client);
+		/* Reset shutdown flag after cleanup is complete */
+		if (hfi_client->host)
+			atomic_set(&hfi_client->host->shutdown_in_progress, 0);
+	}
+
 
 	SDE_EVT32(ret, SDE_EVTLOG_FUNC_EXIT);
 
@@ -4564,6 +4596,12 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 			dsi_display = (struct dsi_display *)display;
 			display_name = dsi_display->name;
 			encoder = ((struct dsi_display *)display)->bridge->base.encoder;
+
+			if (IS_DISP_OP_HFI(sde_kms_get_disp_op(sde_kms))) {
+				/* Skip DSI op splash config */
+				continue;
+			}
+
 		} else if (intf_type == INTF_EDP) {
 			display = sde_kms->edp_displays[i];
 			encoder = ((struct dp_display *)display)->bridge->base.encoder;
@@ -5054,6 +5092,29 @@ static void _sde_kms_pm_suspend_idle_helper(struct sde_kms *sde_kms,
 	msm_atomic_flush_display_threads(priv);
 }
 
+void sde_kms_cancel_vrr_timers(struct msm_kms *kms)
+{
+	struct sde_kms *sde_kms;
+	struct drm_device *dev;
+	struct drm_encoder *enc;
+
+	if (!kms) {
+		SDE_ERROR("invalid kms\n");
+		return;
+	}
+
+	sde_kms = to_sde_kms(kms);
+	dev = sde_kms->dev;
+
+	drm_for_each_encoder(enc, dev) {
+		if (!sde_encoder_is_dsi_display(enc))
+			continue;
+
+		SDE_EVT32(SDE_EVTLOG_FUNC_CASE1);
+		sde_encoder_cancel_vrr_timers(enc);
+	}
+}
+
 struct msm_display_mode *sde_kms_get_msm_mode(struct drm_connector_state *conn_state)
 {
 	struct sde_connector_state *sde_conn_state;
@@ -5378,6 +5439,7 @@ static const struct msm_kms_funcs kms_funcs = {
 	.prepare_commit  = sde_kms_prepare_commit,
 	.commit          = sde_kms_commit,
 	.complete_commit = sde_kms_complete_commit,
+	.cancel_vrr_timers = sde_kms_cancel_vrr_timers,
 	.get_msm_mode = sde_kms_get_msm_mode,
 	.wait_for_crtc_commit_done = sde_kms_wait_for_commit_done,
 	.wait_for_tx_complete = sde_kms_wait_for_frame_transfer_complete,
@@ -5853,8 +5915,6 @@ static int _sde_kms_get_splash_data(struct drm_device *dev, struct sde_splash_da
 	num_displays = sde_get_builtin_disp_count(dev);
 	num_regions = of_property_count_u64_elems(node, "reg") / 2;
 
-	data->num_splash_displays = num_displays;
-
 	SDE_DEBUG("splash mem num_regions:%d\n", num_regions);
 	if (num_displays > num_regions) {
 		share_splash_mem = true;
@@ -5881,9 +5941,12 @@ static int _sde_kms_get_splash_data(struct drm_device *dev, struct sde_splash_da
 
 			mem->splash_buf_base = (unsigned long)r.start;
 			mem->splash_buf_size = (r.end - r.start) + 1;
-			mem->ref_cnt = 0;
-			splash_display->splash = mem;
-			data->num_splash_regions++;
+			if (mem->splash_buf_base) {
+				mem->ref_cnt = 0;
+				splash_display->splash = mem;
+				data->num_splash_regions++;
+			}
+
 		} else {
 			data->splash_display[i].splash = &data->splash_mem[0];
 		}
@@ -5892,6 +5955,9 @@ static int _sde_kms_get_splash_data(struct drm_device *dev, struct sde_splash_da
 				splash_display->splash->splash_buf_base,
 				splash_display->splash->splash_buf_size);
 	}
+
+	if (data->num_splash_regions)
+		data->num_splash_displays = num_displays;
 
 	data->type = SDE_SPLASH_HANDOFF;
 	ret = _sde_kms_get_demura_plane_data(data);
@@ -6021,14 +6087,17 @@ static int _sde_kms_hw_init_rm(struct sde_kms *sde_kms, struct msm_drm_private *
 	 */
 	if (sde_kms->splash_data.num_splash_regions) {
 		struct sde_splash_display *display;
-		int ret, display_count =
-			sde_kms->splash_data.num_splash_displays;
+		int ret = 0;
+		int display_count = sde_kms->splash_data.num_splash_displays;
 
-		ret = sde_rm_cont_splash_res_init(priv, &sde_kms->rm,
-				&sde_kms->splash_data, sde_kms->catalog);
+		if (IS_DISP_OP_HWIO(priv->disp_op))
+			ret = sde_rm_cont_splash_res_init(priv, &sde_kms->rm,
+					&sde_kms->splash_data, sde_kms->catalog);
 
 		for (i = 0; i < display_count; i++) {
 			display = &sde_kms->splash_data.splash_display[i];
+			if (IS_DISP_OP_HFI(priv->disp_op))
+				display->cont_splash_enabled = true;
 			/*
 			 * free splash region on resource init failure and
 			 * cont-splash disabled case
