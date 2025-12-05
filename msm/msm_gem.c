@@ -21,12 +21,14 @@
 #include <linux/spinlock.h>
 #include <linux/shmem_fs.h>
 #include <linux/dma-buf.h>
-#include <linux/pfn_t.h>
 #include <linux/version.h>
 #include <linux/vmalloc.h>
 #include <linux/module.h>
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
 #include <linux/ion.h>
+#endif
+#if (KERNEL_VERSION(6, 17, 0) > LINUX_VERSION_CODE)
+#include <linux/pfn_t.h>
 #endif
 
 #include "msm_drv.h"
@@ -311,7 +313,11 @@ vm_fault_t msm_gem_fault(struct vm_fault *vmf)
 	VERB("Inserting %pK pfn %lx, pa %lx", (void *)vmf->address,
 			pfn, pfn << PAGE_SHIFT);
 
+#if (KERNEL_VERSION(6, 17, 0) <= LINUX_VERSION_CODE)
+	ret = vmf_insert_mixed(vma, vmf->address, pfn);
+#else
 	ret = vmf_insert_mixed(vma, vmf->address, __pfn_to_pfn_t(pfn, PFN_DEV));
+#endif
 out_unlock:
 	mutex_unlock(&msm_obj->lock);
 out:
@@ -370,6 +376,31 @@ dma_addr_t msm_gem_get_dma_addr(struct drm_gem_object *obj)
 	}
 
 	return sg_dma_address(msm_obj->sgt->sgl);
+}
+
+/**
+ * msm_gem_get_sgt - Get the scatter-gather table for a GEM object
+ * @obj: The GEM object
+ *
+ * This function returns the scatter-gather table for a GEM object.
+ *
+ * Return: The scatter-gather table on success, ERR_PTR on failure
+ */
+struct sg_table *msm_gem_get_sgt(struct drm_gem_object *obj)
+{
+	struct msm_gem_object *msm_obj;
+
+	if (!obj) {
+		DRM_ERROR("invalid params\n");
+		return ERR_PTR(-EINVAL);
+	}
+
+	msm_obj = to_msm_bo(obj);
+
+	if (!msm_obj->sgt)
+		return ERR_PTR(-ENOENT);
+
+	return msm_obj->sgt;
 }
 
 static struct msm_gem_vma *add_vma(struct drm_gem_object *obj,

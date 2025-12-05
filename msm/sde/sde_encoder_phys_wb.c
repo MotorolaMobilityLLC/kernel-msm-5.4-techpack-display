@@ -43,6 +43,22 @@ static const u32 cwb_irq_tbl[PINGPONG_MAX] = {SDE_NONE, INTR_IDX_PP1_OVFL,
 	INTR_IDX_PP5_OVFL, SDE_NONE, SDE_NONE};
 
 /**
+ * sde_rgb2yuv_601l - rgb to yuv color space conversion matrix
+ *
+ */
+static struct sde_csc_cfg sde_encoder_phys_wb_rgb2yuv_601l = {
+	{
+		TO_S15D16(0x0083), TO_S15D16(0x0102), TO_S15D16(0x0032),
+		TO_S15D16(0x1fb5), TO_S15D16(0x1f6c), TO_S15D16(0x00e1),
+		TO_S15D16(0x00e1), TO_S15D16(0x1f45), TO_S15D16(0x1fdc)
+	},
+	{ 0x00, 0x00, 0x00 },
+	{ 0x0040, 0x0200, 0x0200 },
+	{ 0x000, 0x3ff, 0x000, 0x3ff, 0x000, 0x3ff },
+	{ 0x040, 0x3ac, 0x040, 0x3c0, 0x040, 0x3c0 },
+};
+
+/**
  * sde_encoder_phys_wb_is_master - report wb always as master encoder
  */
 static bool sde_encoder_phys_wb_is_master(struct sde_encoder_phys *phys_enc)
@@ -311,24 +327,27 @@ void sde_encoder_phys_setup_cdm(struct sde_encoder_phys *phys_enc, struct drm_fr
 
 	if (hw_cdm && hw_cdm->ops.setup_csc_data[disp_op]) {
 		wb_csc = msm_property_get_blob(&sde_conn->property_info,
-			&sde_conn_state->property_state, &csc_size, CONNECTOR_PROP_WB_CSC_CONFIG);
-		if (!wb_csc) {
-			SDE_ERROR("[enc:%d wb:%d] invalid CSC to setup;\n",
-					DRMID(phys_enc->parent), WBID(wb_enc));
-			return;
+				&sde_conn_state->property_state, &csc_size,
+				CONNECTOR_PROP_WB_CSC_CONFIG);
+		if (wb_csc) {
+			for (i = 0; i < SDE_CSC_MATRIX_COEFF_SIZE; i++)
+				wb_csc_cfg.csc_mv[i] =
+					(uint32_t)(wb_csc->ctm_coeff[i] & 0xffffffff);
+			for (i = 0; i < SDE_CSC_BIAS_SIZE; i++) {
+				wb_csc_cfg.csc_pre_bv[i] = wb_csc->pre_bias[i];
+				wb_csc_cfg.csc_post_bv[i] = wb_csc->post_bias[i];
+			}
+			for (i = 0; i < SDE_CSC_CLAMP_SIZE; i++) {
+				wb_csc_cfg.csc_pre_lv[i] = wb_csc->pre_clamp[i];
+				wb_csc_cfg.csc_post_lv[i] = wb_csc->post_clamp[i];
+			}
+			ret = hw_cdm->ops.setup_csc_data[disp_op](hw_cdm,
+					&wb_csc_cfg, disp_op);
+		} else {
+			ret = hw_cdm->ops.setup_csc_data[disp_op](hw_cdm,
+					&sde_encoder_phys_wb_rgb2yuv_601l, disp_op);
 		}
-		for (i = 0; i < SDE_CSC_MATRIX_COEFF_SIZE; i++)
-			wb_csc_cfg.csc_mv[i] = (uint32_t)(wb_csc->ctm_coeff[i] & 0xffffffff);
-		for (i = 0; i < SDE_CSC_BIAS_SIZE; i++) {
-			wb_csc_cfg.csc_pre_bv[i] = wb_csc->pre_bias[i];
-			wb_csc_cfg.csc_post_bv[i] = wb_csc->post_bias[i];
-		}
-		for (i = 0; i < SDE_CSC_CLAMP_SIZE; i++) {
-			wb_csc_cfg.csc_pre_lv[i] = wb_csc->pre_clamp[i];
-			wb_csc_cfg.csc_post_lv[i] = wb_csc->post_clamp[i];
-		}
-		ret = hw_cdm->ops.setup_csc_data[disp_op](hw_cdm,
-			&wb_csc_cfg, disp_op);
+
 		if (ret < 0) {
 			SDE_ERROR("[enc:%d wb:%d] failed to setup CSC; ret:%d\n",
 					DRMID(phys_enc->parent), WBID(wb_enc), ret);
@@ -1404,12 +1423,16 @@ static int sde_encoder_phys_wb_atomic_check(struct sde_encoder_phys *phys_enc,
 
 	if (SDE_FORMAT_IS_YUV(fmt) && phys_enc->hw_cdm) {
 		wb_csc = msm_property_get_blob(&sde_conn->property_info,
-			 &sde_conn_state->property_state, &csc_size, CONNECTOR_PROP_WB_CSC_CONFIG);
+				&sde_conn_state->property_state, &csc_size,
+				CONNECTOR_PROP_WB_CSC_CONFIG);
 		if (!wb_csc) {
-			SDE_ERROR("[enc:%d wb:%d fb:%u fmt:0x%x] invalid CSC to setup;\n",
-					DRMID(phys_enc->parent), WBID(wb_enc), fb->base.id,
-					fb->format->format);
-			return -EINVAL;
+			/*
+			 * CSC blob missing – do not fail.
+			 * Fallback to default CSC will be handled in setup_cdm().
+			 */
+			SDE_INFO("[enc:%d wb:%d fb:%u fmt:0x%x] No CSC blob, default used\n",
+					DRMID(phys_enc->parent), WBID(wb_enc),
+					fb->base.id, fb->format->format);
 		}
 	}
 
@@ -2351,7 +2374,6 @@ static void _sde_encoder_phys_wb_reset_state(struct sde_encoder_phys *phys_enc)
 	wb_enc->crtc = NULL;
 	phys_enc->hw_cdm = NULL;
 	phys_enc->hw_ctl = NULL;
-	phys_enc->in_clone_mode = false;
 	atomic_set(&phys_enc->pending_kickoff_cnt, 0);
 	atomic_set(&phys_enc->pending_retire_fence_cnt, 0);
 	atomic_set(&phys_enc->pending_release_fence_cnt, 0);
@@ -2612,7 +2634,7 @@ static int _sde_encoder_phys_wb_init_internal_fb(struct sde_encoder_phys_wb *wb_
 		uint32_t pixel_format, uint32_t width, uint32_t height, uint32_t pitch)
 {
 	struct drm_device *dev;
-	struct drm_framebuffer *fb;
+	struct drm_framebuffer *fb = NULL;
 	struct drm_mode_fb_cmd2 mode_cmd;
 	uint32_t size;
 	int nplanes, i, ret;
@@ -2652,7 +2674,11 @@ static int _sde_encoder_phys_wb_init_internal_fb(struct sde_encoder_phys_wb *wb_
 	}
 
 	/* allocate gem tracking object */
+#if (KERNEL_VERSION(6, 17, 0) <= LINUX_VERSION_CODE)
+	info = drm_get_format_info(dev, mode_cmd.pixel_format, mode_cmd.modifier[0]);
+#else
 	info = drm_get_format_info(dev, &mode_cmd);
+#endif
 	nplanes = info->num_planes;
 	if (nplanes >= SDE_MAX_PLANES) {
 		SDE_ERROR("[enc:%d wb:%d] requested format has too many planes:%d\n",

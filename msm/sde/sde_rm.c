@@ -1313,6 +1313,12 @@ static bool _sde_rm_check_lm_and_get_connected_blks(
 		return false;
 	}
 
+	if (lm_cfg->features & BIT(SDE_MIXER_IS_VIRTUAL)) {
+		SDE_DEBUG("lm %d hw block is removed and it is a virtual mixer",
+				lm_cfg->id);
+		return false;
+	}
+
 	lm_primary_pref = lm_cfg->features & BIT(SDE_DISP_PRIMARY_PREF);
 	lm_secondary_pref = lm_cfg->features & BIT(SDE_DISP_SECONDARY_PREF);
 	cwb_pref = lm_cfg->features & BIT(SDE_DISP_CWB_PREF);
@@ -1572,6 +1578,7 @@ static int _sde_rm_reserve_ctls(
 	struct sde_rm_hw_blk *ctls[MAX_BLOCKS];
 	struct sde_rm_hw_iter iter, curr;
 	int i = 0;
+	bool curr_avail = false;
 
 	if (!top->num_ctl) {
 		SDE_DEBUG("invalid number of ctl: %d\n", top->num_ctl);
@@ -1581,6 +1588,8 @@ static int _sde_rm_reserve_ctls(
 	memset(&ctls, 0, sizeof(ctls));
 
 	sde_rm_init_hw_iter(&curr, rsvp->enc_id, SDE_HW_BLK_CTL);
+	curr_avail = _sde_rm_get_hw_locked(rm, &curr, true);
+
 	sde_rm_init_hw_iter(&iter, 0, SDE_HW_BLK_CTL);
 	while (_sde_rm_get_hw_locked(rm, &iter, true)) {
 		const struct sde_hw_ctl *ctl = to_sde_hw_ctl(iter.blk->hw);
@@ -1616,7 +1625,7 @@ static int _sde_rm_reserve_ctls(
 			continue;
 		}
 
-		if (_sde_rm_get_hw_locked(rm, &curr, true) && (curr.blk->id != iter.blk->id)) {
+		if (curr_avail && (curr.blk->id != iter.blk->id)) {
 			SDE_EVT32(curr.blk->id, iter.blk->id, SDE_EVTLOG_FUNC_CASE1);
 			SDE_DEBUG("ctl in use:%d avoiding new:%d\n", curr.blk->id, iter.blk->id);
 			continue;
@@ -1802,7 +1811,8 @@ static int _sde_rm_reserve_dsc(
 	drm_for_each_encoder(encoder, rm->dev) {
 		/* backwards allocate DSC modules for non built-in case */
 		if (encoder->base.id == rsvp ->enc_id)
-			list_forward = sde_encoder_is_dsi_display(encoder);
+			list_forward = (sde_encoder_is_dsi_display(encoder) ||
+					sde_encoder_is_edp_display(encoder));
 	}
 
 	un_paired_dsc_id = _sde_rm_reserve_un_paired_dsc(rsvp, reqs, rm);

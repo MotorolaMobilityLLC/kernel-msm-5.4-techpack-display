@@ -32,7 +32,8 @@
 #define HFI_PACKKEY(property_id, version, dsize) \
 	(property_id | (version << 20) | (dsize << 24))
 
-#define HFI_ADAPTER_WORK_QUEUE_SIZE 4
+#define HFI_ADAPTER_WORK_QUEUE_SIZE 4 //Queue size must be a power of 2.
+#define HFI_ADAPTER_WORK_QUEUE_MASK (HFI_ADAPTER_WORK_QUEUE_SIZE - 1)
 
 /**
  * @brief Type of virtqueue event
@@ -73,7 +74,7 @@ enum hfi_adapter_event_type {
 struct callback_work {
 	struct kthread_work work;
 	struct hfi_adapter_t *host;
-	u32 index;
+	int index;
 };
 
 /**
@@ -257,16 +258,6 @@ struct listener_list {
 };
 
 /**
- * struct hfi_fw_shared_addr_info - Stores the information of addresses shared with firmware.
- * @slock: Spinlock to protect list
- * @list: List to hold hfi_shared_addr_map struct data
- */
-struct hfi_fw_shared_addr_info {
-	spinlock_t slock;
-	struct list_head list;
-};
-
-/**
  * struct hfi_client_t - Client handle of adapter interface
  * @node: list node for adapter
  * @lock: Mutex to protect cmd_buf_list
@@ -278,7 +269,6 @@ struct hfi_fw_shared_addr_info {
  * @host: pointer to adapter module instance
  * @priv: Client private data pointer
  * @client_id: client identifier
- * @shared_addr_data: dcp mapped address buffer list and lock
  */
 struct hfi_client_t {
 	struct list_head node;
@@ -292,8 +282,6 @@ struct hfi_client_t {
 	struct hfi_adapter_t *host;
 	void *priv;
 	int client_id;
-	struct hfi_fw_shared_addr_info shared_addr_data;
-	struct hfi_fw_shared_addr_info sgt_addr_data;
 };
 
 /*
@@ -305,7 +293,6 @@ struct hfi_client_t {
  *@alloc_info: hfi structure to store memory allocation information
  */
 struct hfi_shared_addr_map {
-	struct list_head node;
 	struct sg_table *sgt;
 	unsigned long remote_addr;
 	void __iomem *local_addr;
@@ -448,19 +435,6 @@ int hfi_adapter_buffer_alloc(struct hfi_client_t *ctx, struct hfi_shared_addr_ma
  */
 int hfi_adapter_buffer_dealloc(struct hfi_client_t *ctx, struct hfi_shared_addr_map *addr_map);
 
-/**
- * hfi_adapter_ssr_unmap_device_addr - API to unmap all shared memory between host and dcp fw
- * as part of SSR sequence.
- * @ctx: Pointer to hfi_client struct.
- */
-int hfi_adapter_ssr_unmap_device_addr(struct hfi_client_t *ctx);
-
-/**
- * hfi_adapter_ssr_map_device_addr - API to map all shared memory between host and dcp fw
- * as part of SSR sequence.
- * @ctx: Pointer to hfi_client struct.
- */
-int hfi_adapter_ssr_map_device_addr(struct hfi_client_t *ctx);
 /*
  * hfi_adapter_release_all_cmd_bufs - Release all tx buffer and rx buffers
  * associated with the client
@@ -489,6 +463,16 @@ void hfi_adapter_deinit(struct hfi_client_t *ctx);
  */
 int hfi_adapter_map_sg_table(struct hfi_client_t *ctx, struct sg_table *sgt,
 		struct hfi_shared_addr_map *addr_map);
+
+/**
+ * hfi_adapter_unmap_sg_table - Unmaps a previously mapped scatter-gather table
+ * from DCP.
+ * @ctx: Pointer to the HFI client context.
+ * @iova: I/O virtual address that was previously mapped.
+ * @size: Size of the memory region to unmap.
+ */
+int hfi_adapter_unmap_sg_table(struct hfi_client_t *ctx, unsigned long iova,
+		size_t size);
 
 /**
  * hfi_adapter_get_shared_mem_allocated_size - API to return the size of shared memory allocated
@@ -582,16 +566,6 @@ static inline int hfi_adapter_buffer_dealloc(struct hfi_client_t *ctx,
 	return 0;
 }
 
-static inline int hfi_adapter_ssr_unmap_device_addr(struct hfi_client_t *ctx)
-{
-	return 0;
-}
-
-static inline int hfi_adapter_ssr_map_device_addr(struct hfi_client_t *ctx)
-{
-	return 0;
-}
-
 static inline int hfi_adapter_release_all_cmd_bufs(struct hfi_client_t *ctx)
 {
 	return 0;
@@ -610,6 +584,11 @@ static inline void hfi_adapter_deinit(struct hfi_client_t *ctx)
 static inline int hfi_adapter_map_sg_table(struct hfi_client_t *ctx, struct sg_table *sgt,
 		struct hfi_shared_addr_map *addr_map)
 {
+	return 0;
+}
+
+static inline int hfi_adapter_unmap_sg_table(struct hfi_client_t *ctx,
+		unsigned long iova, size_t size) {
 	return 0;
 }
 

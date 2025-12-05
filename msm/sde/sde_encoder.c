@@ -127,13 +127,18 @@ bool sde_encoder_vm_primary_vhm_prepare_helper(struct sde_encoder_virt *sde_enc)
 	enum msm_disp_op disp_op;
 	struct sde_hw_intf *hw_intf;
 	struct sde_hw_ctl *ctl;
+	bool enable;
 
 	if (!sde_encoder_is_psr_supported(&sde_enc->base))
 		return false;
 
 	vm_req = sde_crtc_get_property(to_sde_crtc_state(sde_enc->crtc->state),
 			CRTC_PROP_VM_REQ_STATE);
-	if (vm_req != VM_REQ_RELEASE)
+	if (vm_req == VM_REQ_RELEASE)
+		enable = true;
+	else if (vm_req == VM_REQ_ACQUIRE)
+		enable = false;
+	else
 		return false;
 
 	hw_intf = sde_enc->cur_master->hw_intf;
@@ -141,7 +146,7 @@ bool sde_encoder_vm_primary_vhm_prepare_helper(struct sde_encoder_virt *sde_enc)
 	disp_op = sde_encoder_get_disp_op(&sde_enc->base);
 
 	if (hw_intf && hw_intf->ops.enable_infinite_vfp[disp_op])
-		hw_intf->ops.enable_infinite_vfp[disp_op](hw_intf, true);
+		hw_intf->ops.enable_infinite_vfp[disp_op](hw_intf, enable);
 	if (ctl && ctl->ops.update_bitmask[disp_op])
 		ctl->ops.update_bitmask[disp_op](ctl, SDE_HW_FLUSH_INTF,
 			hw_intf->idx, true);
@@ -598,6 +603,14 @@ bool sde_encoder_is_dsi_display(struct drm_encoder *drm_enc)
 
 	return sde_enc &&
 		(sde_enc->disp_info.intf_type == DRM_MODE_CONNECTOR_DSI);
+}
+
+bool sde_encoder_is_edp_display(struct drm_encoder *drm_enc)
+{
+	struct sde_encoder_virt *sde_enc = to_sde_encoder_virt(drm_enc);
+
+	return sde_enc &&
+		(sde_enc->disp_info.intf_type == DRM_MODE_CONNECTOR_eDP);
 }
 
 int sde_encoder_in_cont_splash(struct drm_encoder *drm_enc)
@@ -1462,7 +1475,6 @@ static int sde_encoder_virt_atomic_check(
 	enum sde_rm_topology_name old_top;
 	enum sde_rm_topology_name top_name;
 	struct msm_display_info *disp_info;
-	struct msm_display_mode *msm_mode;
 	int ret = 0;
 
 	if (!drm_enc || !crtc_state || !conn_state) {
@@ -1525,13 +1537,6 @@ static int sde_encoder_virt_atomic_check(
 					 top_name);
 			return -EINVAL;
 		}
-	}
-
-	msm_mode = &sde_conn_state->msm_mode;
-	if (msm_is_mode_seamless_emsync_fps_switch(msm_mode) &&
-		sde_enc->rc_state & SDE_ENC_RC_STATE_IDLE) {
-		SDE_EVT32(SDE_EVTLOG_ERROR);
-		SDE_INFO("emsync can't be switched in idle power collapse\n");
 	}
 
 	ret = sde_connector_roi_v1_check_roi(conn_state);
@@ -1601,7 +1606,11 @@ static int _sde_encoder_update_roi(struct drm_encoder *drm_enc)
 
 	_sde_encoder_get_connector_roi(sde_enc, &roi);
 	if (sde_kms_rect_is_null(&roi)) {
-		roi.w = adj_mode->hdisplay;
+		// Use the actual active width including overlap for internal calculations
+		if (sde_enc && sde_enc->mode_info.overlap)
+			roi.w = adj_mode->hdisplay + sde_enc->mode_info.overlap;
+		else
+			roi.w = adj_mode->hdisplay;
 		roi.h = adj_mode->vdisplay;
 	}
 
@@ -1667,6 +1676,8 @@ static void _sde_encoder_update_ppb_size(struct drm_encoder *drm_enc)
 		}
 
 		if (hw_pp->ops.set_ppb_fifo_size[disp_op]) {
+			hw_pp->overlap_per_pp = sde_enc->mode_info.overlap
+								/ sde_enc->cur_channel_cnt;
 			pixels_per_pp = mult_frac(mode->hdisplay, latency_lines, num_lm_or_pp);
 			hw_pp->ops.set_ppb_fifo_size[disp_op](hw_pp, pixels_per_pp);
 
@@ -2174,7 +2185,11 @@ static void sde_encoder_cesta_update_on_ept(struct drm_encoder *drm_enc,
 	if (!cur_master || !cur_master->connector)
 		return;
 
-	is_cmd = sde_encoder_check_curr_mode(drm_enc, MSM_DISPLAY_CMD_MODE);
+	if (sde_encoder_check_curr_mode(drm_enc, MSM_DISPLAY_CMD_MODE) ||
+		(sde_encoder_check_curr_mode(drm_enc, MSM_DISPLAY_VIDEO_MODE) &&
+		sde_encoder_is_psr_supported(drm_enc)))
+		is_cmd = true;
+
 	drm_conn = cur_master->connector;
 	if (sde_enc->crtc)
 		needs_modeset = msm_atomic_needs_modeset(sde_enc->crtc->state, drm_conn->state);
@@ -3766,7 +3781,8 @@ static void sde_encoder_virt_mode_set(struct drm_encoder *drm_enc,
 	if (ret)
 		return;
 
-	if (sde_enc->disp_info.vrr_caps.video_psr_support && sde_encoder_in_cont_splash(drm_enc))
+	if (sde_enc->disp_info.vrr_caps.video_psr_support && (sde_encoder_in_cont_splash(drm_enc) ||
+		msm_is_mode_seamless_emsync_fps_switch(msm_mode)))
 		sde_connector_set_vrr_params(sde_enc->cur_master->connector);
 
 	if ((sde_enc->disp_info.intf_type == DRM_MODE_CONNECTOR_VIRTUAL) &&
@@ -4432,6 +4448,7 @@ void sde_encoder_virt_reset(struct drm_encoder *drm_enc)
 			sde_enc->phys_encs[i]->cont_splash_enabled = false;
 			sde_enc->phys_encs[i]->connector = NULL;
 			sde_enc->phys_encs[i]->hw_ctl = NULL;
+			sde_enc->phys_encs[i]->in_clone_mode = false;
 		}
 		atomic_set(&sde_enc->frame_done_cnt[i], 0);
 	}
@@ -4480,6 +4497,8 @@ static void sde_encoder_virt_disable(struct drm_encoder *drm_enc)
 	enum sde_intf_mode intf_mode;
 	struct drm_crtc *drm_crtc;
 	struct msm_drm_private *priv;
+	struct drm_encoder *encoder;
+	struct sde_crtc *sde_crtc;
 	enum msm_disp_op disp_op;
 	int ret, i = 0;
 
@@ -4514,6 +4533,7 @@ static void sde_encoder_virt_disable(struct drm_encoder *drm_enc)
 	intf_mode = sde_encoder_get_intf_mode(drm_enc);
 
 	drm_crtc = drm_enc->crtc;
+	sde_crtc = to_sde_crtc(drm_crtc);
 	priv = drm_crtc->dev->dev_private;
 
 	SDE_EVT32(DRMID(drm_enc));
@@ -4529,6 +4549,7 @@ static void sde_encoder_virt_disable(struct drm_encoder *drm_enc)
 			SDE_ERROR_ENC(sde_enc, "encoder disable failure\n");
 	}
 
+	kthread_cancel_work_sync(&sde_enc->self_refresh_work);
 	sde_encoder_cancel_vrr_timers(drm_enc);
 
 	sde_encoder_vhm_wakelock(sde_enc, false);
@@ -4601,8 +4622,14 @@ static void sde_encoder_virt_disable(struct drm_encoder *drm_enc)
 		}
 	}
 
-	if (!sde_encoder_in_clone_mode(drm_enc))
-		sde_encoder_virt_reset(drm_enc);
+	/*
+	 * In case of primary and cwb disable virt reset for both the encoders
+	 * should be done once primary completes the disable commit.
+	 */
+	if (!sde_encoder_in_clone_mode(drm_enc)) {
+		drm_for_each_encoder_mask(encoder, drm_enc->dev, sde_crtc->cached_encoder_mask)
+			sde_encoder_virt_reset(encoder);
+	}
 
 	/* Reset cached connector to NULL on disable */
 	sde_enc->cached_connector = NULL;
@@ -5006,8 +5033,9 @@ void sde_encoder_register_vblank_callback(struct drm_encoder *drm_enc,
 			continue;
 
 		if (sde_enc->disp_info.vrr_caps.vrr_support) {
-			if (sde_enc->disp_info.vrr_caps.video_mrr_support &&
-					phys->ops.control_esync_vsync_irq)
+			if ((sde_enc->disp_info.vrr_caps.video_mrr_support ||
+				 sde_enc->disp_info.emsync_switch_enabled) &&
+				 phys->ops.control_esync_vsync_irq)
 				phys->ops.control_esync_vsync_irq(phys, enable, true);
 			else if (phys->ops.control_empulse_irq)
 				phys->ops.control_empulse_irq(phys, enable);
@@ -5218,6 +5246,7 @@ static void sde_encoder_wait_for_esync_vsync(struct sde_encoder_phys *phys)
 	u32 empulse_irq_refcount;
 	u32 empulse_notification_sim;
 	bool video_mrr_support = false;
+	bool emsync_switch_enabled = false;
 
 	if (!phys || !phys->parent) {
 		SDE_ERROR("invalid params\n");
@@ -5230,14 +5259,16 @@ static void sde_encoder_wait_for_esync_vsync(struct sde_encoder_phys *phys)
 		return;
 
 	video_mrr_support = sde_enc->disp_info.vrr_caps.video_mrr_support;
+	emsync_switch_enabled = sde_enc->disp_info.emsync_switch_enabled;
 	mutex_lock(phys->vblank_ctl_lock);
 
 	empulse_irq_refcount = atomic_read(&phys->empulse_irq_refcount);
 	empulse_notification_sim = phys->empulse_notification_sim;
 
-	SDE_EVT32(video_mrr_support, empulse_notification_sim, empulse_irq_refcount);
+	SDE_EVT32(video_mrr_support, empulse_notification_sim, empulse_irq_refcount,
+		emsync_switch_enabled);
 
-	if (video_mrr_support && empulse_notification_sim &&
+	if ((video_mrr_support || emsync_switch_enabled) && empulse_notification_sim &&
 			empulse_irq_refcount == 1) {
 		/* Force Remove sim refcount*/
 		if (phys->ops.control_esync_vsync_irq)
@@ -5245,7 +5276,7 @@ static void sde_encoder_wait_for_esync_vsync(struct sde_encoder_phys *phys)
 		/*Enable proper esync irq */
 		if (phys->ops.control_esync_vsync_irq)
 			phys->ops.control_esync_vsync_irq(phys, true, false);
-	} else if (video_mrr_support && empulse_irq_refcount > 1)
+	} else if ((video_mrr_support || emsync_switch_enabled) && empulse_irq_refcount > 1)
 		SDE_EVT32(empulse_notification_sim, empulse_irq_refcount, 0xebad);
 
 	/*acquire refcount to wait on interrupt*/
@@ -5366,8 +5397,12 @@ static inline void _sde_encoder_trigger_flush_helper(struct drm_encoder *drm_enc
 		bool is_vid_mode, bool is_dp)
 {
 	struct sde_encoder_virt *sde_enc;
+	u32 qsync_mode;
+	bool qsync_updated;
 
 	sde_enc = to_sde_encoder_virt(drm_enc);
+	qsync_updated = sde_connector_is_qsync_updated(sde_enc->cur_master->connector);
+	qsync_mode = sde_connector_get_qsync_mode(sde_enc->cur_master->connector);
 
 	if (((sde_enc->disp_info.vrr_caps.video_psr_support &&
 			!phys->sde_kms->catalog->hw_fence_rev) ||
@@ -5389,7 +5424,8 @@ static inline void _sde_encoder_trigger_flush_helper(struct drm_encoder *drm_enc
 	if (sde_enc->cesta_client && phys->hw_intf && is_vid_mode &&
 		ctl->ops.bitmask_has_bit[disp_op] && (is_dp ||
 		ctl->ops.bitmask_has_bit[disp_op](ctl, SDE_HW_FLUSH_PERIPH, phys->hw_intf->idx) ||
-		ctl->ops.bitmask_has_bit[disp_op](ctl, SDE_HW_FLUSH_INTF, phys->hw_intf->idx)))
+		ctl->ops.bitmask_has_bit[disp_op](ctl, SDE_HW_FLUSH_INTF, phys->hw_intf->idx) ||
+		(!qsync_mode && qsync_updated)))
 		sde_cesta_poll_handshake(sde_enc->cesta_client);
 
 	if (sde_encoder_check_curr_mode(&sde_enc->base, MSM_DISPLAY_VIDEO_MODE))
@@ -7406,6 +7442,7 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
 		if (ret)
 			SDE_ERROR("kickoff halop failed ret:%d\n", ret);
 
+		SDE_ATRACE_END("encoder_kickoff");
 		return;
 	}
 
@@ -9533,3 +9570,63 @@ void sde_encoder_misr_sign_event_notify(struct drm_encoder *drm_enc)
 						(u8 *)&c_conn->previous_misr_sign);
 	}
 }
+
+void sde_encoder_check_frame_pending(struct msm_kms *kms, struct drm_crtc *crtc)
+{
+	struct drm_encoder *encoder;
+	struct drm_device *dev;
+	struct sde_encoder_virt *sde_enc;
+	struct sde_encoder_phys *cur_master;
+	struct sde_connector *sde_conn;
+	enum msm_disp_op disp_op;
+	bool is_cmd, is_vid;
+
+	if (!kms || !crtc || !crtc->state || !crtc->dev) {
+		SDE_ERROR("invalid params\n");
+		return;
+	}
+
+	dev = crtc->dev;
+
+	list_for_each_entry(encoder, &dev->mode_config.encoder_list, head) {
+		if (encoder->crtc != crtc)
+			continue;
+
+		is_cmd = sde_encoder_check_curr_mode(encoder, MSM_DISPLAY_CMD_MODE);
+		is_vid = sde_encoder_check_curr_mode(encoder, MSM_DISPLAY_VIDEO_MODE);
+		sde_enc = to_sde_encoder_virt(encoder);
+		cur_master = sde_enc->cur_master;
+
+		if (!cur_master || !cur_master->hw_ctl)
+			return;
+
+		disp_op = sde_encoder_get_disp_op(cur_master->parent);
+
+		if (is_cmd && cur_master->hw_ctl->ops.get_scheduler_status[disp_op]) {
+			if (cur_master->hw_ctl->ops.get_scheduler_status[disp_op](
+				cur_master->hw_ctl) & BIT(0))
+				return;
+
+			if (!atomic_read(&cur_master->pending_kickoff_cnt))
+				sde_encoder_phys_inc_pending(cur_master);
+		}
+
+		if (cur_master && cur_master->connector) {
+			sde_conn = to_sde_connector(cur_master->connector);
+
+			if (is_vid && sde_conn && sde_conn->vrr_caps.has_vhm_capability)
+				sde_encoder_phys_inc_pending(cur_master);
+		}
+
+		int ret = sde_encoder_wait_for_event(encoder, MSM_ENC_TX_COMPLETE);
+
+		if (ret && ret != -EWOULDBLOCK) {
+			SDE_INFO(
+			"[crtc: %d][enc: %d][vhm_cap: %d][panel:%d][ret: %d]\n",
+			crtc->base.id, encoder->base.id, sde_conn->vrr_caps.has_vhm_capability,
+			is_vid, ret);
+			break;
+		}
+	}
+}
+

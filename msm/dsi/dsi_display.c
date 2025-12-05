@@ -7249,10 +7249,12 @@ int dsi_display_get_info(struct drm_connector *connector,
 	info->has_qsync_min_fps_list = (display->panel->qsync_caps.qsync_min_fps_list_len > 0);
 	info->avr_step_fps = display->panel->avr_caps.avr_step_fps;
 	info->esync_enabled = display->panel->esync_caps.esync_support;
+	info->emsync_switch_enabled = display->panel->esync_caps.emsync_switch_enabled;
 	info->vrr_caps.vrr_support = display->panel->vrr_caps.vrr_support;
 	info->vrr_caps.video_psr_support = display->panel->vrr_caps.video_psr_support;
 	info->vrr_caps.video_mrr_support = display->panel->vrr_caps.video_mrr_support;
 	info->vrr_caps.arp_support = display->panel->vrr_caps.arp_support;
+	info->vrr_caps.has_vhm_capability = display->panel->vrr_caps.has_vhm_capability;
 	info->poms_align_vsync = display->panel->poms_align_vsync;
 	info->is_te_using_watchdog_timer = is_sim_panel(display);
 	info->event_notification_disabled = display->panel->event_notification_disabled;
@@ -7885,7 +7887,7 @@ int dsi_display_get_panel_vfp(void *dsi_display,
 	int h_active, int v_active)
 {
 	int i, rc = 0;
-	u32 count, refresh_rate = 0;
+	u32 count, refresh_rate = 0, overlap = 0;
 	struct dsi_dfps_capabilities dfps_caps;
 	struct dsi_display *display = (struct dsi_display *)dsi_display;
 	struct dsi_host_common_cfg *host;
@@ -7911,10 +7913,16 @@ int dsi_display_get_panel_vfp(void *dsi_display,
 	}
 
 	host = &display->panel->host_config;
-	if (host->split_link.enabled)
+	overlap = display->modes->timing.overlap;
+	if (host->split_link.enabled) {
+		if (overlap > 0)
+			h_active += overlap;
 		h_active *= host->split_link.num_sublinks;
-	else
+	} else {
+		if (overlap > 0)
+			h_active += dsi_get_overlap_total(display->modes);
 		h_active *= display->ctrl_count;
+	}
 
 	for (i = 0; i < count; i++) {
 		struct dsi_display_mode *m = &display->modes[i];

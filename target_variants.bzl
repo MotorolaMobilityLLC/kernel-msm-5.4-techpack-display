@@ -1,8 +1,10 @@
 targets = [
     # keep sorted
+    "art",
     "canoe",
     "gen3auto",
     "bengal",
+    "monaco",
     "sun",
     "parrot",
     "vienna",
@@ -20,11 +22,13 @@ la_variants = [
 
 le_targets = [
     # keep sorted
+    "alor-le",
     "sun-allyes",
 ]
 
 le_variants = [
     # keep sorted
+    "debug-defconfig",
     "perf-defconfig",
 ]
 
@@ -34,6 +38,7 @@ vm_types = [
 ]
 
 vm_target_bases = [
+    "art",
     "sun",
     "canoe",
 ]

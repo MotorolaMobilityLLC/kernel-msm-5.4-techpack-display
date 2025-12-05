@@ -83,6 +83,14 @@ struct msm_gem_vma;
 #define MAX_BRIDGES    16
 #define MAX_CONNECTORS 16
 
+#if IS_ENABLED(CONFIG_DSI_EXTENDED_MODES)
+#define DSI_MODE_MAX 256
+#else
+#define DSI_MODE_MAX 32
+#endif
+#define MODE_SWITCH_BITS_PER_WORD 32
+#define MODE_SWITCH_BITMAP_SIZE (DSI_MODE_MAX / MODE_SWITCH_BITS_PER_WORD)
+
 #define MSM_RGB 0x0
 #define MSM_YUV 0x1
 
@@ -960,12 +968,14 @@ struct msm_freq_step_list {
  * @video_psr_support: True if it is Video hybrid mode panel
  * @video_mrr_support: True if it is Video MRR feature for VHM panel
  * @arp_support:    True if it is ARP panel
+ * @vhm_support:    True if panel has VHM capability
  */
 struct msm_vrr_capabilities {
 	bool vrr_support;
 	bool video_psr_support;
 	bool video_mrr_support;
 	bool arp_support;
+	bool has_vhm_capability;
 };
 
 /**
@@ -1048,6 +1058,7 @@ struct esync_params {
  * @wd_jitter:         Info for WD jitter.
  * @vpadding:        panel stacking height
  * @te_pulse_width_ns: pulse width of the TE in microseconds
+ * @overlap:           Overlap pixel within pingpong buffer
  */
 struct msm_mode_info {
 	uint32_t frame_rate;
@@ -1068,7 +1079,7 @@ struct msm_mode_info {
 	u32 mdp_transfer_time_us;
 	u32 mdp_transfer_time_us_min;
 	u32 mdp_transfer_time_us_max;
-	u32 allowed_mode_switches;
+	u32 allowed_mode_switches[MODE_SWITCH_BITMAP_SIZE];
 	bool disable_rsc_solver;
 	struct msm_dyn_clk_list dyn_clk_list;
 	struct msm_freq_step_list *freq_step_list;
@@ -1078,6 +1089,7 @@ struct msm_mode_info {
 	struct msm_display_wd_jitter_config wd_jitter;
 	u32 vpadding;
 	u32 te_pulse_width_us;
+	u32 overlap;
 };
 
 /**
@@ -1169,6 +1181,7 @@ struct msm_display_info {
 	bool hwfence_sw_override_always;
 
 	bool esync_enabled;
+	bool emsync_switch_enabled;
 
 	bool event_notification_disabled;
 
@@ -1567,6 +1580,7 @@ void msm_gem_put_pages(struct drm_gem_object *obj);
 void msm_gem_put_iova(struct drm_gem_object *obj,
 		struct msm_gem_address_space *aspace);
 dma_addr_t msm_gem_get_dma_addr(struct drm_gem_object *obj);
+struct sg_table *msm_gem_get_sgt(struct drm_gem_object *obj);
 int msm_gem_dumb_create(struct drm_file *file, struct drm_device *dev,
 		struct drm_mode_create_dumb *args);
 int msm_gem_dumb_map_offset(struct drm_file *file, struct drm_device *dev,
@@ -1624,8 +1638,14 @@ const struct msm_format *msm_framebuffer_format(struct drm_framebuffer *fb);
 struct drm_framebuffer *msm_framebuffer_init(struct drm_device *dev,
 		const struct drm_mode_fb_cmd2 *mode_cmd,
 		struct drm_gem_object **bos);
+#if (KERNEL_VERSION(6, 17, 0) <= LINUX_VERSION_CODE)
+struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
+		struct drm_file *file, const struct drm_format_info *info,
+		const struct drm_mode_fb_cmd2 *mode_cmd);
+#else
 struct drm_framebuffer *msm_framebuffer_create(struct drm_device *dev,
 		struct drm_file *file, const struct drm_mode_fb_cmd2 *mode_cmd);
+#endif
 int msm_framebuffer_set_cache_hint(struct drm_framebuffer *fb,
 		u32 flags, u32 rd_type, u32 wr_type);
 int msm_framebuffer_get_cache_hint(struct drm_framebuffer *fb,
@@ -1779,13 +1799,13 @@ static inline void __exit msm_hdcp_unregister(void)
 #endif /* CONFIG_HDCP_QSEECOM */
 
 #if IS_ENABLED(CONFIG_DRM_MSM_DP)
-void __init dp_display_register(void);
-void __exit dp_display_unregister(void);
+void __init dp_drv_register(void);
+void __exit dp_drv_unregister(void);
 #else
-static inline void __init dp_display_register(void)
+static inline void __init dp_drv_register(void)
 {
 }
-static inline void __exit dp_display_unregister(void)
+static inline void __exit dp_drv_unregister(void)
 {
 }
 #endif /* CONFIG_DRM_MSM_DP */
