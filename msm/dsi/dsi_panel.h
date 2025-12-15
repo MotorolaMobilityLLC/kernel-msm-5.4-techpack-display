@@ -510,6 +510,7 @@ struct dsi_panel {
 	bool check_in_pcd;
 	int panelPcdCheck_in_enable;
 	struct drm_panel_pcd_config pcd_config;
+	bool is_legacy_panel;
 	int enable_sf_brightnesszone;
 	bool panel_trueaod_state;
 	bool dc_ignore_config;

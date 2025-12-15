@@ -260,6 +260,10 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		rc = -EINVAL;
 		goto error;
 	}
+	/* Backlight conversion for saturn cli csot legacy panel */
+	if (panel->is_legacy_panel) {
+		bl_lvl = dsi_panel_convert_backlight_for_saturn_legacy(panel, bl_lvl);
+	}
 
 	// Print log 1. Every 500ms.  2. Trend change  3. include 0 value
 	c_conn = to_sde_connector(connector);

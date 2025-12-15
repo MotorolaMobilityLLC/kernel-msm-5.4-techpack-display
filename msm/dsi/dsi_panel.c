@@ -5438,7 +5438,9 @@ static int dsi_panel_parse_mot_panel_config(struct dsi_panel *panel,
 
 	panel->tp_state_check_enable = of_property_read_bool(of_node,
 				"qcom,tp_state_check_enable");
-
+    //saturn cli csot panel backlight lvl need map
+	panel->is_legacy_panel = of_property_read_bool(of_node,
+				"qcom,is_legacy_panel");
 
        rc = of_property_read_u32(of_node,
                        "qcom,mdss-dsi-panel-param-verision",

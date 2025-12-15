@@ -1730,6 +1730,63 @@ int dsi_display_read_8s(struct dsi_display *display)
 
 	return 0;
 }
+/* Convert backlight value for legacy panel (new panel DBV1 -> old panel DBV2)
+ * Conversion formulas:
+ * 420 <= DBV1 <= 11344: DBV2 = 1.2391 * DBV1 + 2
+ * 11344 < DBV1 <= 14056: DBV2 = 0.2573 * DBV1 + 11125
+ * 14056 < DBV1 <= 15190: DBV2 = 1.4346 * DBV1 - 5412
+ * 15190 < DBV1 <= 16380: DBV2 = 16380 (old panel max brightness)
+ */
+u32 dsi_panel_convert_backlight_for_saturn_legacy(struct dsi_panel *panel, u32 bl_lvl)
+{
+	u32 dbv1 = bl_lvl;  // New panel backlight value
+	u32 dbv2;           // Old panel backlight value
+	u32 original_bl_lvl = bl_lvl;
+
+	if (!panel) {
+		DSI_ERR("invalid panel\n");
+		return bl_lvl;
+	}
+
+	// Convert based on DBV1 range
+	if (dbv1 >= 420 && dbv1 <= 11344) {
+		// DBV2 = 1.2391 * DBV1 + 2 = (12391 * DBV1) / 10000 + 2
+		dbv2 = (12391 * dbv1) / 10000 + 2;
+	} else if (dbv1 > 11344 && dbv1 <= 14056) {
+		// DBV2 = 0.2573 * DBV1 + 11125 = (2573 * DBV1) / 10000 + 11125
+		dbv2 = (2573 * dbv1) / 10000 + 11125;
+	} else if (dbv1 > 14056 && dbv1 <= 15190) {
+		// DBV2 = 1.4346 * DBV1 - 5412 = (14346 * DBV1) / 10000 - 5412
+		dbv2 = (14346 * dbv1) / 10000 - 5412;
+	} else if (dbv1 > 15190 && dbv1 <= 16380) {
+		// Old panel cannot reach this brightness, use max value
+		dbv2 = 16380;
+		DSI_INFO("[%s] DBV1=%d exceeds old panel limit, set to max DBV2=16380\n",
+				panel->name, dbv1);
+	} else if (dbv1 < 420) {
+		// Below minimum threshold, keep original
+		dbv2 = dbv1;
+		DSI_DEBUG("[%s] DBV1=%d below min threshold, keep original\n",
+				panel->name, dbv1);
+	} else {
+		// Above maximum range, clamp to max
+		dbv2 = 16380;
+		DSI_WARN("[%s] DBV1=%d exceeds max range, set to max DBV2=16380\n",
+				panel->name, dbv1);
+	}
+
+	// Ensure DBV2 is within valid range
+	if (dbv2 > 16380)
+		dbv2 = 16380;
+
+	// Log conversion if value changed
+	if (dbv2 != original_bl_lvl) {
+		DSI_DEBUG("[%s] Legacy panel backlight conversion: DBV1=%d -> DBV2=%d\n",
+				panel->name, original_bl_lvl, dbv2);
+	}
+
+	return dbv2;
+}
 
 void dsi_panel_aod_backlight_update(struct dsi_panel *panel, enum dsi_cmd_set_type type){
 	struct dsi_cmd_desc *cmds;
