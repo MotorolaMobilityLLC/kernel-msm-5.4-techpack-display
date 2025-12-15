@@ -265,10 +265,13 @@ struct drm_panel_pcd_config {
 	bool pcd_reg_read_flag;
 	bool check_before_read;
 	bool pcd_value_2bytes;
+	bool pcd_finish_check_before_compare;
 	struct dsi_panel_cmd_set pcd_reg_cmd;
 	u32 pcd_reg_rlen;
 	u32 pcd_reg_offset;
 	u32 pcd_reg_mask;
+	u32 pcd_finish_check_reg_mask;
+	u32 pcd_finish_check_reg_value;
 	u8 *return_buf;
 	u8 pcd_reg_status;
 	u8 retry_count;
@@ -504,6 +507,8 @@ struct dsi_panel {
 	bool esd_first_check;
 	bool check_pcd;
 	int panelPcdCheck_enable;
+	bool check_in_pcd;
+	int panelPcdCheck_in_enable;
 	struct drm_panel_pcd_config pcd_config;
 	int enable_sf_brightnesszone;
 	bool panel_trueaod_state;
@@ -661,7 +666,8 @@ int dsi_panel_parse_elvss_config(struct dsi_panel *panel, u8 elv_vl);
 int dsi_panel_dfps_send_cmd(struct dsi_panel *panel);
 int dsi_panel_tx_cellid_cmd(struct dsi_panel *panel);
 int dsi_panel_tx_pcd_reg_cmd(struct dsi_panel *panel);
-int set_panelpcdcheck_enable(struct dsi_panel *panel, bool en);
+void set_panelpcdcheck_enable(struct dsi_panel *panel);
+int set_panelpcdcheck_in_enable(struct dsi_panel *panel, bool en);
 int dsi_panel_read_pcd_reg(struct dsi_panel *panel, bool force_get);
 void dsi_panel_check_pcd_read_flag(struct dsi_panel *panel);
 #endif /* _DSI_PANEL_H_ */

@@ -3974,8 +3974,13 @@ int dsi_host_transfer_sub(struct mipi_dsi_host *host, struct dsi_cmd_desc *cmd)
 		}
 
 		rc = dsi_ctrl_cmd_transfer(display->ctrl[idx].ctrl, cmd);
-		if (rc)
-			DSI_ERR("[%s] cmd transfer failed, rc=%d\n", display->name, rc);
+		if (cmd->ctrl_flags & DSI_CTRL_CMD_READ) {
+			if (rc <= 0)
+				DSI_ERR("[%s] rx cmd transfer failed rc=%d\n", display->name, rc);
+		} else {
+			if (rc)
+				DSI_ERR("[%s] cmd transfer failed, rc=%d\n", display->name, rc);
+		}
 
 		dsi_ctrl_transfer_unprepare(display->ctrl[idx].ctrl, cmd->ctrl_flags);
 	}
@@ -6872,7 +6877,7 @@ static ssize_t panelPcdCheck_store(struct device *device,
 	if (res < 0)
 		return res;
 	if(dsi_display->panel->bl_config.bl_level > 0 && dsi_display->panel->check_pcd)
-		set_panelpcdcheck_enable(dsi_display->panel, dsi_display->panel->panelPcdCheck_enable);
+		set_panelpcdcheck_enable(dsi_display->panel);
 
 	printk("%d dsi_display->panel->check_pcd = %d\n", dsi_display->panel->panelPcdCheck_enable,dsi_display->panel->check_pcd);
 	return count;

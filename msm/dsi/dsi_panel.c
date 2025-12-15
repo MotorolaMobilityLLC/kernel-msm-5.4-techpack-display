@@ -2943,6 +2943,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-panel-apl-off-command",
 	"qcom,mdss-dsi-pcd-check-enable-command",
 	"qcom,mdss-dsi-pcd-check-disable-command",
+	"qcom,mdss-dsi-pcd-check-in-enable-command",
+	"qcom,mdss-dsi-pcd-check-in-disable-command",
 	"qcom,mdss-dsi-lp3-command",
 	"qcom,cmd-mode-backlight-commands",
 	"qcom,cmd-mode-switch-in2-commands",
@@ -3001,6 +3003,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-panel-apl-off-command-state",
 	"qcom,mdss-dsi-pcd-check-enable-command-state",
 	"qcom,mdss-dsi-pcd-check-disable-command-state",
+	"qcom,mdss-dsi-pcd-check-in-enable-command-state",
+	"qcom,mdss-dsi-pcd-check-in-disable-command-state",
 	"qcom,mdss-dsi-lp3-command-state",
 	"qcom,cmd-mode-backlight-commands-state",
 	"qcom,cmd-mode-switch-in2-commands-state",
@@ -5031,6 +5035,24 @@ static int dsi_panel_parse_pcd_config(struct dsi_panel *panel)
 
 	pcd_config->pcd_value_2bytes = utils->read_bool(utils->data, "qcom,mdss-dsi-panel-pcd-value-2bytes");
 
+	pcd_config->pcd_finish_check_before_compare = utils->read_bool(utils->data, "qcom,mdss-dsi-panel-pcd-finish-check-before-compare");
+
+	rc = utils->read_u32(utils->data,
+		"qcom,mdss-dsi-panel-pcd-finish-check-reg-mask",
+		&(pcd_config->pcd_finish_check_reg_mask));
+	if (rc) {
+		DSI_INFO("%s:qcom,mdss-dsi-panel-pcd-finish-check-reg-mask, set it to 0\n", __func__);
+		pcd_config->pcd_finish_check_reg_mask = 0;
+	}
+
+	rc = utils->read_u32(utils->data,
+		"qcom,mdss-dsi-panel-pcd-finish-check-reg-value",
+		&(pcd_config->pcd_finish_check_reg_value));
+	if (rc) {
+		DSI_INFO("%s:qcom,mdss-dsi-panel-pcd-finish-check-reg-value, set it to 0\n", __func__);
+		pcd_config->pcd_finish_check_reg_value = 0;
+	}
+
 	rc = utils->read_u32(utils->data, "qcom,mdss-dsi-panel-pcd-reg-pass-min",
 		&(pcd_config->pcd_reg_pass_min));
 	if (rc)
@@ -5433,7 +5455,8 @@ static int dsi_panel_parse_mot_panel_config(struct dsi_panel *panel,
 	panel->esd_first_check = false;
 	panel->check_pcd = of_property_read_bool(of_node,
 				"qcom,check_pcd");
-
+	panel->check_in_pcd = of_property_read_bool(of_node,
+				"qcom,check_in_pcd");
 	rc = of_property_read_u32(of_node,
 				"qcom,mdss-dsi-panel-sf-brightnesszone-enable", &panel->enable_sf_brightnesszone);
 	if(rc){
@@ -7382,7 +7405,30 @@ error:
 	return rc;
 }
 
-int set_panelpcdcheck_enable(struct dsi_panel *panel, bool check_en)
+void set_panelpcdcheck_enable(struct dsi_panel *panel)
+{
+	int rc = 0;
+
+	if (!panel) {
+		DSI_ERR("Invalid params\n");
+	}
+
+	mutex_lock(&panel->panel_lock);
+	if(panel->panelPcdCheck_enable > 0) {
+		printk("Panel pcd check enable\n");
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_ENABLE);
+	}else{
+		printk("susan Panel pcd check disable\n");
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_DISABLE);
+	}
+	if (rc)
+		DSI_ERR("[%s] failed to send DSI_CMD_SET_PANEL_PCD_DISABLE cmds, rc=%d\n",
+		       panel->name, rc);
+
+	mutex_unlock(&panel->panel_lock);
+}
+
+int set_panelpcdcheck_in_enable(struct dsi_panel *panel, bool check_en)
 {
 	int rc = 0;
 
@@ -7405,10 +7451,10 @@ int set_panelpcdcheck_enable(struct dsi_panel *panel, bool check_en)
 
 	if(check_en) {
 		printk("Panel pcd check enable\n");
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_ENABLE);
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_CHECKIN_ENABLE);
 	}else{
 		printk("susan Panel pcd check disable\n");
-		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_DISABLE);
+		rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PANEL_PCD_CHECKIN_DISABLE);
 	}
 	if (rc)
 		DSI_ERR("[%s] failed to send PCD cmds for en:%d, rc=%d\n",
@@ -7521,11 +7567,17 @@ int dsi_panel_read_pcd_reg(struct dsi_panel *panel, bool force_get)
 {
 	int rc = 0;
 	int offset, value, pcd_reg_len = 0;
+	int pcd_finish_check_value = 0;
 	u8* pcd_reg;
 
 	if (!panel) {
 		pr_info("%s: panel NULL, return\n", __func__);
 		return -EINVAL;
+	}
+
+	if(!panel->pcd_config.pcd_reg_enabled) {
+		pr_info("PCD reg reading is not enabled, skipping.\n");
+		return 0;
 	}
 
 	if(panel->bl_config.bl_level <= 0) {
@@ -7571,7 +7623,7 @@ int dsi_panel_read_pcd_reg(struct dsi_panel *panel, bool force_get)
 		if (panel->pcd_config.check_before_read) {
 			//enable pcd check before read
 			pr_info("panel pcd check need enable before read, will read in next session\n");
-			rc = set_panelpcdcheck_enable(panel, 1);
+			rc = set_panelpcdcheck_in_enable(panel, 1);
 			if (rc < 0 || !panel->pcd_config.pcd_reg_checkable) {
 				pr_info("%s: fail enable pcd check, pcd_reg_checkable 0", __func__);
 				return -1;
@@ -7603,6 +7655,25 @@ int dsi_panel_read_pcd_reg(struct dsi_panel *panel, bool force_get)
 				&& (offset < (pcd_reg_len-1))) {
 				value = pcd_reg[offset] <<8 | pcd_reg[offset+1];
 		}
+			//some ic need to check pcd check is finished or not, if finished, then compare pcd value, otherwise skip this check and exit pcd.
+			if (panel->pcd_config.pcd_finish_check_before_compare) {
+				pcd_finish_check_value = value & panel->pcd_config.pcd_finish_check_reg_mask;
+				if (pcd_finish_check_value == panel->pcd_config.pcd_finish_check_reg_value) {
+					pr_info("%s: pcd finish check[%d]:0x%02x & 0x%02x = 0x%02x", __func__, offset, pcd_reg[offset], panel->pcd_config.pcd_finish_check_reg_mask, pcd_finish_check_value);
+				} else {
+					pr_info("pcd is not finished, skip this check and exit pcd.");
+					//disable pcd panel check
+					panel->pcd_config.pcd_reg_read_flag = 0;
+					if (panel->pcd_config.check_before_read && panel->pcd_config.pcd_reg_checkable) {
+						rc = set_panelpcdcheck_in_enable(panel, 0);
+						if (rc < 0) {
+							pr_info("%s: disable pcd check fail", __func__);
+						}
+					}
+					pr_info("%s: pcd reg: 0x%02x, disable read_flag:0\n", __func__, panel->pcd_config.pcd_reg_val);
+					return 0;
+				}
+			}
 
 			if (panel->pcd_config.pcd_reg_mask) {
 				value = value & panel->pcd_config.pcd_reg_mask;
@@ -7616,7 +7687,7 @@ int dsi_panel_read_pcd_reg(struct dsi_panel *panel, bool force_get)
 		//disable pcd panel check
 		panel->pcd_config.pcd_reg_read_flag = 0;
 		if (panel->pcd_config.check_before_read && panel->pcd_config.pcd_reg_checkable) {
-			rc = set_panelpcdcheck_enable(panel, 0);
+			rc = set_panelpcdcheck_in_enable(panel, 0);
 			if (rc < 0) {
 				pr_info("%s: disable pcd check fail", __func__);
 			}
