@@ -1075,7 +1075,8 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 		return 0;
 
 
-	if (((panel->power_mode == SDE_MODE_DPMS_LP1 || panel->power_mode == SDE_MODE_DPMS_LP2)) && (!panel->panel_trueaod_state)) {
+	if (((panel->power_mode == SDE_MODE_DPMS_LP1 || panel->power_mode == SDE_MODE_DPMS_LP2))
+		&& (!panel->panel_trueaod_state) && panel->aod_config.bl_vid_update) {
 		DSI_INFO("%s: power_mode %d, panel_trueaod_state %d, skip set backlight to %d\n",
 			 __func__, panel->power_mode, panel->panel_trueaod_state, (u32)bl_lvl);
 		return 0;
