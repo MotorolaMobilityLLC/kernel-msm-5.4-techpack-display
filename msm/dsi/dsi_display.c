@@ -6991,6 +6991,28 @@ static ssize_t panelEnableSfBrightZone_show(struct device *device,
 	    return scnprintf(buf, PAGE_SIZE, "%s\n", "Not a DSI panel");
 }
 
+static ssize_t panelCalibrationName_show(struct device *device,
+	struct device_attribute *attr, char *buf)
+{
+	struct drm_connector *conn;
+	struct sde_connector *sde_conn;
+	struct dsi_display *dsi_display;
+
+	if (!device || !buf) {
+		SDE_ERROR("invalid input param(s)\n");
+		return -EAGAIN;
+	}
+
+	conn = dev_get_drvdata(device);
+	sde_conn = to_sde_connector(conn);
+	dsi_display = sde_conn->display;
+
+	if (sde_conn->connector_type == DRM_MODE_CONNECTOR_DSI)
+	    return scnprintf(buf, PAGE_SIZE, "%s\n", dsi_display->panel->name);
+	else
+	    return scnprintf(buf, PAGE_SIZE, "%s\n", "Not a DSI panel");
+}
+
 static DEVICE_ATTR_RO(panelId);
 static DEVICE_ATTR_RO(panelVer);
 static DEVICE_ATTR_RO(panelName);
@@ -7003,6 +7025,7 @@ static DEVICE_ATTR_RW(panelPcdCheck);
 static DEVICE_ATTR_RO(panelPcdValue);
 static DEVICE_ATTR_RO(panelHwStatus);
 static DEVICE_ATTR_RO(panelEnableSfBrightZone);
+static DEVICE_ATTR_RO(panelCalibrationName);
 
 static const struct attribute *sde_conn_panel_attrs[] = {
 	&dev_attr_panelId.attr,
@@ -7017,6 +7040,7 @@ static const struct attribute *sde_conn_panel_attrs[] = {
 	&dev_attr_panelPcdValue.attr,
 	&dev_attr_panelHwStatus.attr,
 	&dev_attr_panelEnableSfBrightZone.attr,
+	&dev_attr_panelCalibrationName.attr,
 	NULL
 };
 
