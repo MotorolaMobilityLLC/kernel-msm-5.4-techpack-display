@@ -694,6 +694,38 @@
 #define HFI_PROPERTY_DISPLAY_DIM_LAYER                               0x0002002D
 
 /*
+ * HFI_PROPERTY_DISPLAY_QSYNC_MODE - Sets QSYNC mode for video/command mode panels.
+ *                          Host sends this to configure QSYNC mode which requires sending
+ *                          QSYNC ON/OFF commands to the panel in case of command mode. For video
+ *                          mode, in one shot mode, the vertical blanking region is extended only
+ *                          for the current frame till the frame is ready to be displayed (or)
+ *                          until blanking extends till qsync min fps. In case of continuous mode,
+ *                          the blanking region is extended for every vsync until qsync is
+ *                          disabled. Host is expected to send this packet as part of the
+ *                          HFI_COMMAND_DISPLAY_SET_PROPERTY command packet payload.
+ *                          Note: qsync min fps is sent through another property.
+ *
+ * @BasicFuntionality - HFI_PROPERTY_DISPLAY_QSYNC_MODE
+ *     (u32_key) payload [0]       : HFI_PROPERTY_DISPLAY_QSYNC_MODE |
+ *                                   (version=0 << 20) | (dsize=1 << 24 )
+ *     (u32_value) payload [1]     : u32 mode (0=none, 1=continuous, 2=oneshot)
+ */
+#define HFI_PROPERTY_DISPLAY_QSYNC_MODE                              0x0002002F
+
+/*
+ * HFI_PROPERTY_DISPLAY_SET_RESOURCE_DATA - This property is used to configure resource output.
+ *                                          Host is expected to send this packet as part of
+ *                                          HFI_COMMAND_DISPLAY_SET_PROPERTY command packet payload.
+ *
+ * @BasicFuntionality - HFI_PROPERTY_DISPLAY_SET_RESOURCE_DATA
+ *     (u32_key) payload [0]     : HFI_PROPERTY_DISPLAY_SET_RESOURCE_DATA |
+ *                                 (version=0 << 20) |
+ *                                 (dsize=(sizeof(struct hfi_resource_cfg)/4) << 24)
+ *     (u32_value) payload [1-5] : struct hfi_resource_cfg
+ */
+#define HFI_PROPERTY_DISPLAY_SET_RESOURCE_DATA                       0x00020030
+
+/*
  * All display color properties begin here
  */
 #define HFI_PROPERTY_DISPLAY_COLOR_BEGIN                             0x00020100
