@@ -1718,6 +1718,11 @@ int reg_dmav1_setup_rc_pu_configv1(struct sde_hw_dspp *ctx, void *cfg)
 		return -ENOMEM;
 	}
 
+#ifdef HFI_BUFF_FEATURE_ENABLE
+	hw_cfg->prop_id = HFI_PACK_VERSION(1, 1, hw_cfg->prop_id);
+	hw_cfg->flags = hfi_dspp_idx_map[hw_cfg->dspp_idx];
+#endif
+
 	roi_list = hw_cfg->payload;
 	if (!roi_list) {
 		SDE_DEBUG("full frame update\n");
@@ -1763,6 +1768,10 @@ int reg_dmav1_setup_rc_pu_configv1(struct sde_hw_dspp *ctx, void *cfg)
 		SDE_ERROR("failed to program enable bits, rc:%d\n", rc);
 		return rc;
 	}
+
+#ifdef HFI_BUFF_FEATURE_ENABLE
+	hw_cfg->flags |= HFI_BUFF_FEATURE_ENABLE;
+#endif
 
 	/* defer trigger to kickoff phase */
 	REG_DMA_SETUP_KICKOFF(kick_off, hw_cfg->ctl,
@@ -9356,7 +9365,11 @@ void reg_dmav1_setup_qrtc_config_v1(struct sde_hw_dspp *ctx, void *cfg, void *bu
 	hfi_cfg.lpf_en = qrtc_cfg->lpf_en;
 	hfi_cfg.subsample_mode = qrtc_cfg->subsample_mode;
 	hfi_cfg.dma_sel = qrtc_cfg->dma_sel;
-	hfi_cfg.rect_sel = qrtc_cfg->rect_sel;
+	if (qrtc_cfg->flags & QRTC_PIPE_MODE)
+		hfi_cfg.rect_sel = (hw_cfg->dspp_idx == hw_cfg->dspp_start_idx) ?
+			HFI_QRTC_RECT0 : HFI_QRTC_RECT1;
+	else
+		hfi_cfg.rect_sel = qrtc_cfg->rect_sel;
 	hfi_cfg.wb_sel = qrtc_cfg->wb_sel;
 
 	hfi_cfg.cwb_iova_l = (qrtc_buffer->iova & 0xFFFFFFFF);
@@ -9365,6 +9378,8 @@ void reg_dmav1_setup_qrtc_config_v1(struct sde_hw_dspp *ctx, void *cfg, void *bu
 	hfi_cfg.cwb_width = qrtc_cfg->cwb_width;
 	hfi_cfg.cwb_height = qrtc_cfg->cwb_height;
 	hfi_cfg.format = qrtc_buffer->format;
+	hfi_cfg.aligned_cwb_width = qrtc_cfg->aligned_cwb_width;
+	hfi_cfg.aligned_cwb_height = qrtc_cfg->aligned_cwb_height;
 
 	kick_off.valid_extended_data = true;
 	kick_off.extended_data = &hfi_cfg;

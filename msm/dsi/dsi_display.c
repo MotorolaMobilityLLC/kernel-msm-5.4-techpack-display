@@ -15,6 +15,7 @@
 #include "msm_drv.h"
 #include "hfi_msm_drv.h"
 #include "sde_connector.h"
+#include "hfi_connector.h"
 #include "msm_mmu.h"
 #include "dsi_display.h"
 #include "dsi_panel.h"
@@ -25,8 +26,10 @@
 #include "dsi_pwr.h"
 #include "sde_dbg.h"
 #include "dsi_parser.h"
+#include "dsi_sim_bridge.h"
 #include "dsi_display_manager.h"
 #include "dsi_hfi.h"
+#include "hfi_kms.h"
 
 #define to_dsi_display(x) container_of(x, struct dsi_display, host)
 #define INT_BASE_10 10
@@ -73,7 +76,7 @@ bool is_skip_op_required(struct dsi_display *display)
 	return (display->is_cont_splash_enabled || display->trusted_vm_env);
 }
 
-static bool is_sim_panel(struct dsi_display *display)
+bool is_sim_panel(struct dsi_display *display)
 {
 	if (!display || !display->panel)
 		return false;
@@ -767,7 +770,14 @@ static void dsi_display_set_cmd_tx_ctrl_flags(struct dsi_display *display,
 			flags |= DSI_CTRL_CMD_NON_EMBEDDED_MODE;
 		}
 
-		if (display->config.esync_enabled && !(flags & DSI_CTRL_CMD_NON_EMBEDDED_MODE))
+		/*
+		 * Set flag to send multiple DMA in a single HS burst.
+		 * NOT applicable in command non-embedded mode and should be disabled.
+		 */
+
+		if (!(flags & DSI_CTRL_CMD_NON_EMBEDDED_MODE) &&
+				(display->config.esync_enabled ||
+				display->panel->panel_mode == DSI_OP_VIDEO_MODE))
 			flags |= DSI_CTRL_CMD_MULTI_DMA_BURST;
 		else
 			flags &= ~DSI_CTRL_CMD_MULTI_DMA_BURST;
@@ -1828,7 +1838,7 @@ static ssize_t debugfs_alter_esd_check_mode(struct file *file,
 	struct dsi_display *display = file->private_data;
 	struct drm_panel_esd_config *esd_config;
 	char *buf;
-	int rc = 0;
+	int rc = 0, hfi_rc = 0;
 	size_t len;
 
 	if (!display)
@@ -1892,6 +1902,18 @@ static ssize_t debugfs_alter_esd_check_mode(struct file *file,
 		esd_config->status_mode = ESD_MODE_SW_SIM_FAILURE;
 
 	rc = len;
+
+	if (display->ctrl->ctrl->disp_op == MSM_DISP_OP_HFI) {
+		struct hfi_display_dbg_property dbg_prop = {
+			.prop_id = HFI_DISPLAY_DEBUG_ESD_CHECK_MODE,
+			.value_lsb = dsi_get_esd_status_mode_helper(esd_config->status_mode)
+		};
+
+		hfi_rc = hfi_connector_set_debug_prop(display->drm_conn, &dbg_prop);
+		if (hfi_rc)
+			DSI_ERR("Failed to update ESD check mode via HFI, rc=%d\n", hfi_rc);
+	}
+
 error:
 	kfree(buf);
 	return rc;
@@ -2238,7 +2260,7 @@ static int dsi_display_debugfs_deinit(struct dsi_display *display)
 #endif /* CONFIG_DEBUG_FS */
 
 static void adjust_timing_by_ctrl_count(const struct dsi_display *display,
-					struct dsi_display_mode *mode)
+					struct dsi_display_mode *mode, bool mode_set)
 {
 	struct dsi_host_common_cfg *host = &display->panel->host_config;
 	bool is_split_link = host->split_link.enabled;
@@ -2252,7 +2274,7 @@ static void adjust_timing_by_ctrl_count(const struct dsi_display *display,
 		mode->timing.h_skew /= sublinks_count;
 		mode->pixel_clk_khz /= sublinks_count;
 	} else {
-		if (mode->priv_info->dsc_enabled)
+		if (mode->priv_info->dsc_enabled && mode_set)
 			mode->priv_info->dsc.config.pic_width =
 				mode->timing.h_active;
 		mode->timing.h_active /= display->ctrl_count;
@@ -5334,7 +5356,7 @@ static int dsi_display_get_dfps_timing(struct dsi_display *display,
 	}
 
 	per_ctrl_mode = *adj_mode;
-	adjust_timing_by_ctrl_count(display, &per_ctrl_mode);
+	adjust_timing_by_ctrl_count(display, &per_ctrl_mode, false);
 
 	if (!curr_refresh_rate) {
 		if (!dsi_display_is_seamless_dfps_possible(display,
@@ -6333,6 +6355,90 @@ static void dsi_display_unbind(struct device *dev,
 	mutex_unlock(&display->display_lock);
 }
 
+#if IS_ENABLED(CONFIG_HIBERNATE)
+static int dsi_display_pm_freeze(struct device *dev)
+{
+	struct platform_device *pdev = to_platform_device(dev);
+	struct dsi_display *display;
+	struct dsi_display_hfi *display_hfi;
+	struct hfi_client_t *hfi_client;
+	int rc = 0;
+
+	display = platform_get_drvdata(pdev);
+	display_hfi = display->dsi_hfi_info;
+	if (!display_hfi) {
+		DSI_ERR("invalid display hfi handle\n");
+		return -EINVAL;
+	}
+
+	hfi_client = display_hfi->hfi_client;
+	if (!hfi_client) {
+		DSI_ERR("invalid hfi client\n");
+		return -EINVAL;
+	}
+
+	rc = hfi_adapter_release_all_cmd_bufs(hfi_client);
+	if (rc) {
+		DSI_ERR("failed to release command buffers, rc: %d\n", rc);
+		return rc;
+	}
+
+	return rc;
+}
+
+static int dsi_display_pm_restore(struct device *dev)
+{
+	struct platform_device *pdev = to_platform_device(dev);
+	struct dsi_display *display;
+	struct sde_kms *sde_kms;
+	struct hfi_kms *hfi_kms;
+	int rc = 0;
+
+	display = platform_get_drvdata(pdev);
+	if (!display) {
+		DSI_ERR("invalid display handle\n");
+		return -EINVAL;
+	}
+
+	sde_kms = sde_connector_get_kms(display->drm_conn);
+	if (!sde_kms)
+		return -EINVAL;
+
+	hfi_kms = to_hfi_kms(sde_kms);
+	if (!hfi_kms)
+		return -EINVAL;
+
+	rc = hfi_kms_send_trace_cfg(hfi_kms, HFI_TRUE);
+	if (rc) {
+		DSI_ERR("failed to send trace config to DCP, rc: %d\n", rc);
+		return rc;
+	}
+
+	/* Verify panel power rails are stable */
+	if (display->panel && display->panel->power_info.refcount > 0) {
+		rc = dsi_pwr_enable_regulator(&display->panel->power_info, true);
+		if (rc) {
+			DSI_ERR("failed to verify panel power rails, rc=%d\n", rc);
+			return rc;
+		}
+	}
+
+	/* Re-send panel initialization commands */
+	rc = dsi_hfi_panel_init(display, display->panel);
+	if (rc) {
+		DSI_ERR("failed to send panel init to DCP: %d", rc);
+		hfi_kms_send_trace_cfg(hfi_kms, HFI_FALSE);
+		return rc;
+	}
+
+	return rc;
+}
+static const struct dev_pm_ops dsi_display_pm_ops = {
+	.freeze = dsi_display_pm_freeze,
+	.restore = dsi_display_pm_restore,
+};
+#endif /* CONFIG_HIBERNATE */
+
 static const struct component_ops dsi_display_comp_ops = {
 	.bind = dsi_display_bind,
 	.unbind = dsi_display_unbind,
@@ -6344,6 +6450,9 @@ static struct platform_driver dsi_display_driver = {
 	.driver = {
 		.name = "msm-dsi-display",
 		.of_match_table = dsi_display_dt_match,
+#if IS_ENABLED(CONFIG_HIBERNATE)
+		.pm = &dsi_display_pm_ops,
+#endif /* CONFIG_HIBERNATE */
 		.suppress_bind_attrs = true,
 	},
 };
@@ -8483,7 +8592,7 @@ int dsi_display_validate_mode(struct dsi_display *display,
 	mutex_lock(&display->display_lock);
 
 	adj_mode = *mode;
-	adjust_timing_by_ctrl_count(display, &adj_mode);
+	adjust_timing_by_ctrl_count(display, &adj_mode, false);
 
 	rc = dsi_panel_validate_mode(display->panel, &adj_mode);
 	if (rc) {
@@ -8544,7 +8653,7 @@ int dsi_display_set_mode(struct dsi_display *display,
 
 	/* hfi interface expects full horizontal timings, therefore skip adjustment */
 	if (display->panel->disp_op != MSM_DISP_OP_HFI)
-		adjust_timing_by_ctrl_count(display, &adj_mode);
+		adjust_timing_by_ctrl_count(display, &adj_mode, true);
 
 	if (!display->panel->cur_mode) {
 		display->panel->cur_mode =
@@ -10139,12 +10248,14 @@ void __init dsi_display_register(void)
 
 	dsi_display_parse_boot_display_selection();
 
+	dsi_sim_bridge_register();
 	platform_driver_register(&dsi_display_driver);
 }
 
 void __exit dsi_display_unregister(void)
 {
 	platform_driver_unregister(&dsi_display_driver);
+	dsi_sim_bridge_unregister();
 	dsi_ctrl_drv_unregister();
 	dsi_phy_drv_unregister();
 }

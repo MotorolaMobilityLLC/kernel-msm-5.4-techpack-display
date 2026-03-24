@@ -947,11 +947,17 @@ struct drm_msm_rgb_hist_buffer {
 #define WRITE_BACK_1 0x1
 #define WRITE_BACK_2 0x2
 
+/* Bit 0 of drm_msm_qrtc_config.flags will be used to indicate pipe or rect mode */
+#define QRTC_RECT_MODE 0x0
+#define QRTC_PIPE_MODE 0x1
+
 struct drm_msm_qrtc_buffer {
 	__u32 fd;
 	__u32 width;
 	__u32 height;
 	__u32 format;
+	__u32 aligned_height;
+	__u32 aligned_width;
 };
 
 struct drm_msm_qrtc_config {
@@ -973,6 +979,8 @@ struct drm_msm_qrtc_config {
 
 	__u32 cwb_height;
 	__u32 cwb_width;
+	__u32 aligned_cwb_height;
+	__u32 aligned_cwb_width;
 };
 
 #endif /* _MSM_DRM_PP_H_ */
