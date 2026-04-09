@@ -215,11 +215,13 @@ static u32 sde_cp_crtc_feat_to_hfi_prop_id[SDE_CP_CRTC_MAX_FEATURES] = {
 	[SDE_CP_CRTC_DSPP_HIST_CTRL] = HFI_PROPERTY_DISPLAY_COLOR_PA_HIST_CTRL,
 	[SDE_CP_CRTC_DSPP_HIST_IRQ] = HFI_PROPERTY_DISPLAY_COLOR_PA_HIST_QUEUE_BUFFER,
 	[SDE_CP_CRTC_DSPP_QRTC_CONFIG] = HFI_PROPERTY_DISPLAY_COLOR_QRTC_CONFIG,
+	[SDE_CP_CRTC_DSPP_COPR] = HFI_PROPERTY_DISPLAY_COLOR_AIQE_COPR,
 };
 
 static enum sde_cp_crtc_pu_features
 	sde_cp_crtc_pu_feat_to_hfi_prop_id[SDE_CP_CRTC_MAX_PU_FEATURES] = {
 	[SDE_CP_CRTC_DSPP_RC_PU] = HFI_PROPERTY_DISPLAY_COLOR_RC_PU,
+	[SDE_CP_CRTC_DSPP_SPR_PU] = HFI_PROPERTY_DISPLAY_COLOR_SPR_PU,
 };
 #endif
 
@@ -2530,6 +2532,8 @@ static int _sde_cp_crtc_update_pu_features(struct drm_crtc *crtc, bool *need_flu
 	hw_cfg.broadcast_disabled = catalog->dma_cfg.broadcast_disabled;
 	hw_cfg.panel_height = sde_crtc->base.state->adjusted_mode.vdisplay;
 	hw_cfg.panel_width = sde_crtc->base.state->adjusted_mode.hdisplay;
+	memcpy(hw_cfg.skip_planes, sde_crtc->skip_blend_planes, sizeof(hw_cfg.skip_planes));
+
 	for (i = 0; i < hw_cfg.num_of_mixers; i++) {
 		hw_dspp = sde_crtc->mixers[i].hw_dspp;
 		if (!hw_dspp || i >= DSPP_MAX)
@@ -3322,6 +3326,7 @@ void sde_cp_disable_features(struct drm_crtc *crtc)
 	if (IS_DISP_OP_HFI(disp_op)) {
 		_sde_cp_mark_active_dirty_internal(sde_crtc);
 		_update_pu_feature_enable(sde_crtc, SDE_CP_CRTC_DSPP_RC_PU, false);
+		_update_pu_feature_enable(sde_crtc, SDE_CP_CRTC_DSPP_SPR_PU, false);
 		return;
 	}
 
@@ -4106,6 +4111,7 @@ static void _sde_cp_update_list(struct sde_cp_node *prop_node,
 	case SDE_CP_CRTC_DSPP_RGB_HIST_QUEUE_BUF:
 	case SDE_CP_CRTC_DSPP_RGB_HIST_QUEUE_BUF2:
 	case SDE_CP_CRTC_DSPP_RGB_HIST_QUEUE_BUF3:
+	case SDE_CP_CRTC_DSPP_QRTC_BUFF:
 		if (cp_dirty_list)
 			list_add_tail(&prop_node->cp_dirty_list,
 					&crtc->cp_dirty_list);
