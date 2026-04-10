@@ -6665,7 +6665,7 @@ int dsi_panel_switch_cmd_mode_out(struct dsi_panel *panel)
 	DSI_INFO("%s: enter\n", __func__);
 	mutex_lock(&panel->panel_lock);
 
-	panel->panel_trueaod_state = true;
+	panel->panel_trueaod_state = false;
 
 	if(panel->aod_config.bl_vid_update)
 		dsi_panel_aod_backlight_update(panel, DSI_CMD_SET_CMD_SWITCH_OUT);
