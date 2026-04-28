@@ -248,11 +248,29 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	unsigned long nowtimejiffies = jiffies_to_msecs(jiffies);
 	static bool lastTrend = true; //true: increasing; false: decreasing
 	bool curTrend = false;
+	static bool sec_boot_first_wake = true;
 
 	if (dsi_display == NULL || dsi_display->panel == NULL)
 		return -EINVAL;
 
 	panel = dsi_display->panel;
+	/* Intercept the first default high backlight for the secondary screen after boot and force it to 0 */
+	if (unlikely(sec_boot_first_wake) && dsi_display->display_idx == 1) {
+		/* Only evaluate when waking up from a fully turned-off screen (bl_level == 0) */
+		if (panel->bl_config.bl_level == 0 && bl_lvl > 0) {
+			/* Catch default backlight (or explicitly 8000 as seen in log) */
+			if (bl_lvl == panel->bl_config.brightness_default_level) {
+				pr_info("dsi_display_set_backlight: intercept sec screen boot default backlight %u for %s\n",
+					bl_lvl, panel->name);
+				bl_lvl = 0;
+			} else {
+				pr_info("dsi_display_set_backlight: received real backlight %u for %s, disable interception\n",
+					bl_lvl, panel->name);
+			}
+			/* Permanently disable after first wake up from 0 */
+			sec_boot_first_wake = false;
+		}
+	}
 
 	mutex_lock(&panel->panel_lock);
 	if (!dsi_panel_initialized(panel)) {
