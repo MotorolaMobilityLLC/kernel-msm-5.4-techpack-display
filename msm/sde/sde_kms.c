@@ -4854,6 +4854,11 @@ static int sde_kms_set_panel_feature(const struct msm_kms *kms,
 				SDE_INFO("cache the dsi_displays[%d] set param %d value %d\n",
 					i,param_info_msm.param_idx, param_info_msm.value);
 			}
+			if (param_info_msm.param_idx == PARAM_HBM_ID && display->panel->param_cmds) {
+				display->panel->param_cmds[PARAM_HBM_ID].value = param_info_msm.value;
+				SDE_INFO("cache the dsi_displays[%d] set HBM param %d value %d\n",
+					i,param_info_msm.param_idx, param_info_msm.value);
+			}
 			continue;
 		}
 		rc = dsi_display_set_param(display, &param_info_msm);
