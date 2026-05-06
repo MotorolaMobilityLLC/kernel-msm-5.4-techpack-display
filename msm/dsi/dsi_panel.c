@@ -3626,8 +3626,6 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-dfps-144-command-state",
 	"qcom,mdss-dsi-panel-pcd-reg-command-state",
 	"qcom,mdss-dsi-panel-cellid-command-state",
-	"qcom,mdss-dsi-panel-cellid-send-command-state",
-	"qcom,mdss-dsi-panel-cellid-send-back-command-states",
 	"qcom,mdss-dsi-panel-apl-on-command-state",
 	"qcom,mdss-dsi-panel-apl-off-command-state",
 	"qcom,mdss-dsi-panel-odc-on-command-state",
