@@ -4106,6 +4106,11 @@ static int sde_connector_init_debugfs(struct drm_connector *connector)
 
 static int sde_connector_late_register(struct drm_connector *connector)
 {
+	struct sde_connector *sde_conn = to_sde_connector(connector);
+
+	if (sde_conn && sde_conn->ops.late_register)
+		sde_conn->ops.late_register(sde_conn->display);
+
 	return sde_connector_init_debugfs(connector);
 }
 

@@ -8061,15 +8061,22 @@ static const struct attribute *sde_conn_panel_attrs[] = {
 int moto_panel_sysfs_add(struct dsi_display *display)
 {
 	int ret;
+
 	if (!display || !display->drm_conn || !display->drm_conn->kdev) {
-		DSI_WARN("drm_conn->kdev is still null\n");
+		DSI_WARN("display/conn/kdev not ready for sysfs\n");
 		return -EINVAL;
 	}
 
+	DSI_INFO("creating sysfs files for %s\n", display->name);
 	ret = sysfs_create_files(&display->drm_conn->kdev->kobj, sde_conn_panel_attrs);
+	if (ret) {
+		DSI_ERR("failed to create sysfs files, ret=%d\n", ret);
+		return ret;
+	}
+
 	dsi_display_ext_init(display);
 
-	DSI_INFO(" sysfs add done, ret %d\n", ret);
+	DSI_INFO("sysfs add done for %s, ret %d\n", display->name, ret);
 	display->sysfs_add_done = true;
 
 	return ret;
@@ -8455,6 +8462,19 @@ static int dsi_display_drm_ext_atomic_check(struct drm_connector *connector,
 
 	return display->ext_conn->helper_private->atomic_check(
 			display->ext_conn, state);
+}
+
+int dsi_display_late_register(void *display)
+{
+	struct dsi_display *dsi_display = display;
+
+	if (!dsi_display)
+		return -EINVAL;
+
+	if (!dsi_display->sysfs_add_done)
+		return moto_panel_sysfs_add(dsi_display);
+
+	return 0;
 }
 
 static int dsi_display_ext_get_info(struct drm_connector *connector,
@@ -10780,10 +10800,6 @@ int dsi_display_prepare(struct dsi_display *display)
 		DSI_ERR("no valid mode set for the display\n");
 		return -EINVAL;
 	}
-
-	//Why here: display->drm_conn->kdev become valid very late
-	if (!display->sysfs_add_done)
-		moto_panel_sysfs_add(display);
 
 	DSI_INFO("panel_name=%s ctrl-index=%d\n",
 		display->panel->name, ctrl->ctrl->cell_index);

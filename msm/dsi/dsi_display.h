@@ -742,6 +742,10 @@ int dsi_pre_clkon_cb(void *priv, enum dsi_clk_type clk_type,
  */
 int dsi_display_unprepare(struct dsi_display *display);
 
+int dsi_display_late_register(void *display);
+
+int moto_panel_sysfs_add(struct dsi_display *display);
+
 int dsi_display_set_tpg_state(struct dsi_display *display, bool enable,
 		enum dsi_test_pattern type,
 		u32 init_val,

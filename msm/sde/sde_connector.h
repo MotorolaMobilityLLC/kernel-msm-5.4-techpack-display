@@ -462,6 +462,13 @@ struct sde_connector_ops {
 			struct drm_atomic_state *state);
 
 	/**
+	 * late_register - perform late registration steps (sysfs, etc.)
+	 * @display: Pointer to private display handle
+	 * Returns: Zero on success
+	 */
+	int (*late_register)(void *display);
+
+	/**
 	 * pre_destroy - handle pre destroy operations for the connector
 	 * @connector: Pointer to drm connector structure
 	 * @display: Pointer to private display handle
