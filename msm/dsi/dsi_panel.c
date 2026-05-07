@@ -9410,12 +9410,10 @@ static int dsi_panel_tx_cmd_set_elvss(struct dsi_panel *panel,
 				enum dsi_cmd_set_type type)
 {
 	int rc = 0, i = 0;
-	ssize_t len;
 	struct dsi_cmd_desc *cmds;
 	u32 count;
 	enum dsi_cmd_set_state state;
 	struct dsi_display_mode *mode;
-	const struct mipi_dsi_host_ops *ops = panel->host->ops;
 	pr_debug("\n");
 
 	if (!read_elvss)
@@ -9446,13 +9444,12 @@ static int dsi_panel_tx_cmd_set_elvss(struct dsi_panel *panel,
 		//}
 
 		if (i == 3  && (cmd_elv_set == 1)) {
-			len = ops->transfer(panel->host, &cmd_elv.msg);
+			rc = dsi_host_transfer_sub(panel->host, &cmd_elv, false);
 		} else {
-			len = ops->transfer(panel->host, &cmds->msg);
+			rc = dsi_host_transfer_sub(panel->host, cmds, false);
 		}
 
-		if (len < 0) {
-			rc = len;
+		if (rc < 0) {
 			DSI_ERR("failed to set cmds(%d), rc=%d\n", type, rc);
 			goto error;
 		}

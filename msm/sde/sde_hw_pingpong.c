@@ -599,12 +599,18 @@ static unsigned long sde_hw_pp_get_caps(struct sde_hw_pingpong *pp)
 	return !pp ? 0 : pp->caps->features;
 }
 
+static int sde_hw_pp_connect_external_te_hfi(struct sde_hw_pingpong *pp, bool enable)
+{
+	return 0;
+}
+
 static void _setup_pingpong_ops(struct sde_hw_pingpong_ops *ops,
 	const struct sde_pingpong_cfg *hw_cap)
 {
 	u32 version = 0;
 
 	ops->get_hw_caps[MSM_DISP_OP_HWIO] = sde_hw_pp_get_caps;
+	ops->connect_external_te[MSM_DISP_OP_HFI] = sde_hw_pp_connect_external_te_hfi;
 	if (hw_cap->features & BIT(SDE_PINGPONG_TE)) {
 		ops->setup_tearcheck[MSM_DISP_OP_HWIO] = sde_hw_pp_setup_te_config;
 		ops->enable_tearcheck[MSM_DISP_OP_HWIO] = sde_hw_pp_enable_te;

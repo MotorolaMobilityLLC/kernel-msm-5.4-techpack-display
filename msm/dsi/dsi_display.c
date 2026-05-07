@@ -4486,6 +4486,9 @@ int dsi_host_transfer_sub(struct mipi_dsi_host *host, struct dsi_cmd_desc *cmd,
 
 	display = to_dsi_display(host);
 
+	if (display->ctrl[0].ctrl->disp_op == MSM_DISP_OP_HFI)
+		return dsi_hfi_host_transfer_sub(host, cmd);
+
 	if (phy_pll_bypass(display))
 		return 0;
 
@@ -4585,11 +4588,7 @@ static ssize_t dsi_host_transfer(struct mipi_dsi_host *host, const struct mipi_d
 	if (msg->rx_buf && msg->rx_len > 0)
 		cmd.ctrl_flags |= DSI_CTRL_CMD_READ;
 
-
-	if (display->ctrl[0].ctrl->disp_op == MSM_DISP_OP_HFI)
-		rc = dsi_hfi_host_transfer_sub(host, &cmd);
-	else
-		rc = dsi_host_transfer_sub(host, &cmd, false);
+	rc = dsi_host_transfer_sub(host, &cmd, false);
 
 	return rc;
 }

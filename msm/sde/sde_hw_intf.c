@@ -1510,10 +1510,16 @@ static void sde_hw_intf_setup_panic_ctrl(struct sde_hw_intf *intf,
 			cfg->enable ? cfg->ext_vfp_start : 0xFFFFFFFF);
 }
 
+static int sde_hw_intf_connect_external_te_hfi(struct sde_hw_intf *intf, bool enable)
+{
+	return 0;
+}
+
 static void _setup_intf_ops(struct sde_hw_intf_ops *ops,
 		unsigned long cap, unsigned long mdss_cap)
 {
 	ops->setup_timing_gen[MSM_DISP_OP_HWIO] = sde_hw_intf_setup_timing_engine;
+	ops->connect_external_te[MSM_DISP_OP_HFI] = sde_hw_intf_connect_external_te_hfi;
 	ops->setup_prg_fetch[MSM_DISP_OP_HWIO]  = sde_hw_intf_setup_prg_fetch;
 	ops->enable_timing[MSM_DISP_OP_HWIO] = sde_hw_intf_enable_timing_engine;
 	ops->setup_misr[MSM_DISP_OP_HWIO] = sde_hw_intf_setup_misr;

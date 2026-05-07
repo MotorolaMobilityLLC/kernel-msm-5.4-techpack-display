@@ -1773,10 +1773,21 @@ static void sde_hw_hyp_ctl_cesta_reserve(struct sde_hw_ctl *ctx, u32 scc_index)
 	SDE_REG_WRITE(c, HYP_CTL_CESTA_RESERVE + (ctl_idx * 0x80), (BIT(scc_index) & 0xff));
 }
 
+static u32 sde_hw_ctl_get_scheduler_status_hfi(struct sde_hw_ctl *ctx)
+{
+	return 0;
+}
+
+static void sde_hw_ctl_clear_all_blendstages_hfi(struct sde_hw_ctl *ctx)
+{
+}
+
 static void _setup_ctl_ops(struct sde_hw_ctl_ops *ops,
 		unsigned long cap, unsigned long mdss_cap)
 {
 	ops->hw_fence_ctrl[MSM_DISP_OP_HWIO] = sde_hw_ctl_hw_fence_ctrl;
+	ops->get_scheduler_status[MSM_DISP_OP_HFI] = sde_hw_ctl_get_scheduler_status_hfi;
+	ops->clear_all_blendstages[MSM_DISP_OP_HFI] = sde_hw_ctl_clear_all_blendstages_hfi;
 	if (cap & BIT(SDE_CTL_ACTIVE_CFG)) {
 		ops->update_pending_flush[MSM_DISP_OP_HWIO] =
 			sde_hw_ctl_update_pending_flush_v1;

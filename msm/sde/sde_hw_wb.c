@@ -783,6 +783,14 @@ static u32 sde_hw_wb_get_frame_count(struct sde_hw_wb *ctx)
 	return SDE_REG_READ(c, WB_FRAME_COUNT) & 0xFFFF;
 }
 
+static void sde_hw_wb_roi_hfi(struct sde_hw_wb *ctx, struct sde_hw_wb_cfg *wb_cfg)
+{
+}
+
+static void sde_hw_wb_crop_hfi(struct sde_hw_wb *ctx, struct sde_hw_wb_cfg *wb_cfg, bool enable)
+{
+}
+
 static void _setup_wb_ops(struct sde_hw_wb_ops *ops,
 	unsigned long features, struct sde_mdss_cfg *catalog)
 {
@@ -792,11 +800,14 @@ static void _setup_wb_ops(struct sde_hw_wb_ops *ops,
 	ops->setup_outformat[MSM_DISP_OP_HWIO] = sde_hw_wb_setup_format;
 	ops->setup_qos_lut[MSM_DISP_OP_HWIO] = sde_hw_wb_setup_qos_lut;
 	ops->setup_roi[MSM_DISP_OP_HWIO] = sde_hw_wb_roi;
+	ops->setup_roi[MSM_DISP_OP_HFI] = sde_hw_wb_roi_hfi;
 	ops->get_ubwc_error[MSM_DISP_OP_HWIO] = sde_hw_wb_get_ubwc_error;
 	ops->clear_ubwc_error[MSM_DISP_OP_HWIO] = sde_hw_wb_clear_ubwc_error;
 
-	if (test_bit(SDE_WB_CROP, &features))
+	if (test_bit(SDE_WB_CROP, &features)) {
 		ops->setup_crop[MSM_DISP_OP_HWIO] = sde_hw_wb_crop;
+		ops->setup_crop[MSM_DISP_OP_HFI] = sde_hw_wb_crop_hfi;
+	}
 
 	if (test_bit(SDE_WB_CDP, &features))
 		ops->setup_cdp[MSM_DISP_OP_HWIO] = sde_hw_wb_setup_cdp;
