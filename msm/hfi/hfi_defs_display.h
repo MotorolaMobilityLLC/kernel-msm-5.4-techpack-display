@@ -266,6 +266,18 @@ struct hfi_display_power_event_data {
 };
 
 /*
+ * struct hfi_display_prog_line_event_data - programmable line event data
+ * @timestamp_lo - Lower 32 bits of the 64-bit programmable line event timestamp in ns.
+ * @timestamp_hi - Higher 32 bits of the 64-bit programmable line event timestamp in ns.
+ * @prog_line_index - programmable line event index for the timestamp.
+ */
+struct hfi_display_prog_line_event_data {
+	u32 timestamp_lo;
+	u32 timestamp_hi;
+	u32 prog_line_index;
+};
+
+/*
  * @enum hfi_display_idle_timer_control
  * @brief Enum to control idle timer.
  *
@@ -334,6 +346,8 @@ enum hfi_display_idle_timer_control {
  *     Event ID for HDCP feature support query.
  * @var HFI_EVENT_AIQE_COPR
  *   EVENT ID for AIQE COPR.
+ * @HFI_EVENT_PROG_LINE_INTR:
+ *     Event ID for Program Line Interrupt.
  */
 enum hfi_display_event_id {
 	HFI_EVENT_VSYNC               = 0x1,
@@ -360,6 +374,7 @@ enum hfi_display_event_id {
 	HFI_EVENT_HDCP2X_TIMEOUT      = 0x16,
 	HFI_EVENT_HDCP_FEATURE_SUPPORTED = 0x17,
 	HFI_EVENT_AIQE_COPR           = 0x18,
+	HFI_EVENT_PROG_LINE_INTR      = 0x19,
 };
 
 /*
@@ -933,6 +948,31 @@ struct hfi_display_mode_extended_info {
 	u32 cmpr_slice_count;
 	u32 reserved1;
 	u32 reserved2;
+};
+
+/*
+ * @struct hfi_cmd_set_remap
+ * @brief DSI command set remapping entry
+ *
+ * This structure represents a single mapping entry for DSI command set remapping.
+ * Used with HFI_COMMAND_DISPLAY_DSI_CUSTOM_DCS_CMDS_SET_REMAP to inform DCP which
+ * hfi_panel_dcs_command_type values should be replaced with custom command types.
+ *
+ * @var cmd_type
+ *   hfi_panel_dcs_command_type value to be remapped
+ * @var custom_cmd_type
+ *   OEMs can define custom command types at host level which can be
+ *   used to remap hfi_panel_dcs_command_type values.
+ * @var flag
+ *   Reserved for future use
+ * @var reserved
+ *   Reserved for future use
+ */
+struct hfi_cmd_set_remap {
+	u32 cmd_type;
+	u32 custom_cmd_type;
+	u32 flag;
+	u32 reserved;
 };
 
 #endif // __H_HFI_DEFS_DISPLAY_H__
