@@ -7,6 +7,8 @@
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/slab.h>
+#include <linux/gpio.h>
+#include <linux/of_gpio.h>
 
 #if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
 #include <linux/soc/qcom/fsa4480-i2c.h>
@@ -35,9 +37,55 @@ struct dp_aux_switch_priv {
 	bool aux_switch_ready;
 	int switch_orientation;
 
+	int enable_gpio;
+	int flip_gpio;
+
 	int (*switch_register_notifier)(struct notifier_block *nb, struct device_node *node);
 	int (*switch_unregister_notifier)(struct notifier_block *nb, struct device_node *node);
 };
+static int dp_aux_switch_configure_gpio(struct dp_aux_switch *aux_switch,
+		bool enable, int orientation)
+{
+	int rc = 0;
+	struct dp_aux_switch_priv *priv;
+
+	if (!aux_switch)
+		goto end;
+
+	priv = container_of(aux_switch, struct dp_aux_switch_priv, aux_switch);
+
+	if (!priv->aux_switch_node) {
+		DP_DEBUG("undefined gpio handle\n");
+		rc = -EINVAL;
+		goto end;
+	}
+
+	DP_INFO("dp_aux: enable=%d, orientation=%d\n",
+			enable, orientation);
+
+	if (gpio_is_valid(priv->flip_gpio) ||
+		gpio_is_valid(priv->enable_gpio)) {
+		bool switch_enable = false;
+		bool switch_flip = false;
+		if (orientation == ORIENTATION_CC1 && enable) {
+			switch_enable = true;
+			switch_flip = false;
+		} else if (orientation == ORIENTATION_CC2 && enable) {
+			switch_enable = true;
+			switch_flip = true;
+		}
+		if (gpio_is_valid(priv->enable_gpio))
+			gpio_set_value(priv->enable_gpio,
+						switch_enable ? 0 : 1);
+		if (gpio_is_valid(priv->flip_gpio))
+			gpio_set_value(priv->flip_gpio,
+						switch_flip ? 1 : 0);
+		DP_INFO("dp_aux_switch: en=%d, cc=%d, sw_en=%d, sw_flip=%d\n",
+				enable, orientation, switch_enable, switch_flip);
+	}
+end:
+	return rc;
+}
 
 #if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
 static int dp_aux_switch_configure_fsa(struct dp_aux_switch *aux_switch,
@@ -224,6 +272,34 @@ struct dp_aux_switch *dp_aux_switch_get(struct device *dev)
 		return NULL;
 	}
 
+	priv->enable_gpio = of_get_named_gpio(dev->of_node,
+			"mmi,aux-switch-enable-gpio", 0);
+	if (gpio_is_valid(priv->enable_gpio)) {
+		rc = devm_gpio_request_one(dev, priv->enable_gpio, 0,
+				"aux-switch-enable-gpio");
+		if (rc < 0) {
+			DP_ERR("Failed to request switch_enable_gpio: %d\n",
+					priv->enable_gpio);
+			priv->enable_gpio = -EINVAL;
+		}
+	}
+	priv->flip_gpio = of_get_named_gpio(dev->of_node,
+			"mmi,aux-switch-flip-gpio", 0);
+	if (gpio_is_valid(priv->flip_gpio)) {
+		rc = devm_gpio_request_one(dev, priv->flip_gpio, 0,
+				"aux-switch-flip-gpio");
+		if (rc < 0) {
+			DP_ERR("Failed to request switch_flip_gpio: %d\n",
+					priv->flip_gpio);
+			priv->flip_gpio = -EINVAL;
+		}
+	}
+
+	if (gpio_is_valid(priv->enable_gpio))
+		gpio_direction_output(priv->enable_gpio, 1);
+	if (gpio_is_valid(priv->flip_gpio))
+		gpio_direction_output(priv->flip_gpio, 0);
+
 	if (!strcmp(priv->aux_switch_node->name, "fsa4480"))
 		priv->switch_type = DP_AUX_SWITCH_FSA4480;
 	else if (!strcmp(priv->aux_switch_node->name, "wcd939x_i2c"))
@@ -231,12 +307,12 @@ struct dp_aux_switch *dp_aux_switch_get(struct device *dev)
 	else
 		priv->switch_type = DP_AUX_SWITCH_BYPASS;
 
-	if (priv->switch_type == DP_AUX_SWITCH_BYPASS) {
-		DP_ERR("DP AUX SWITCH: bypass mode, no switch needed\n");
-		return NULL;
+	if (priv->switch_type == DP_AUX_SWITCH_BYPASS){
+		priv->aux_switch.configure = dp_aux_switch_configure_gpio;
+		return &priv->aux_switch;
 	}
 
-	DP_ERR("DP AUX SWITCH: %s\n", priv->aux_switch_node->name);
+	DP_DEBUG("DP AUX SWITCH: %s\n", priv->aux_switch_node->name);
 
 #if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
 	if (priv->switch_type == DP_AUX_SWITCH_FSA4480) {

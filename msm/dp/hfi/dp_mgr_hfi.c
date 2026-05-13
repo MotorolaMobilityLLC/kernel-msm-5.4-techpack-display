@@ -906,7 +906,7 @@ static int _aux_switch_enable(struct dp_mgr_hfi_priv *hfi_priv, bool enable)
 		return 0;
 	}
 
-	if (enable) {
+	if (enable && hfi_priv->aux_switch->init) {
 		rc = hfi_priv->aux_switch->init(hfi_priv->aux_switch);
 		if (rc)
 			return rc;
