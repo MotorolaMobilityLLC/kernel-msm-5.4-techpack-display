@@ -24,6 +24,19 @@
 #include "dsi_parser.h"
 #include "msm_drv.h"
 
+#if defined(CONFIG_PANEL_NOTIFICATIONS)
+#include <linux/panel_notifier.h>
+
+int dsi_panel_get_index(struct dsi_panel *panel);
+
+#define DSI_PANEL_NOTIFY(panel, note) { \
+	int idx = dsi_panel_get_index(panel); \
+	panel_notify(note, (void *)&idx); \
+}
+#else
+#define DSI_PANEL_NOTIFY(panel, note)
+#endif
+
 #define MAX_BL_LEVEL 4096
 #define MAX_BL_SCALE_LEVEL 1024
 #define MAX_SV_BL_SCALE_LEVEL 65535

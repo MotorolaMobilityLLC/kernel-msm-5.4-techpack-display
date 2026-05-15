@@ -261,6 +261,8 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 
 	display->panel->panel_initialized = true;
 
+	DSI_PANEL_NOTIFY(display->panel, PANEL_EVENT_PRE_DISPLAY_ON);
+
 	/*
 	 * If LP11_INIT is set, please ensure custom dcs on commands are sent after panel power on.
 	 */
@@ -330,6 +332,8 @@ int dsi_display_hfi_post_enable(struct dsi_display *display)
 	if (rc)
 		DSI_ERR("Could not send HFI_COMMAND_DISPLAY_POST_ENABLE, rc=%d\n", rc);
 
+	DSI_PANEL_NOTIFY(display->panel, PANEL_EVENT_DISPLAY_ON);
+
 	return rc;
 }
 
@@ -364,6 +368,8 @@ int dsi_display_hfi_pre_disable(struct dsi_display *display)
 			(HFI_HOST_FLAGS_NON_DISCARDABLE));
 	if (rc)
 		DSI_ERR("Could not send HFI_COMMAND_DISPLAY_DISABLE, rc=%d\n", rc);
+
+	DSI_PANEL_NOTIFY(display->panel, PANEL_EVENT_PRE_DISPLAY_OFF);
 
 	return rc;
 }
@@ -405,6 +411,8 @@ int dsi_display_hfi_disable(struct dsi_display *display)
 	}
 
 	display->panel->panel_initialized = false;
+
+	DSI_PANEL_NOTIFY(display->panel, PANEL_EVENT_DISPLAY_OFF);
 
 error:
 	return rc;

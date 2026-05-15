@@ -18,16 +18,7 @@
 #include <linux/mtd/mtd.h>
 #endif
 
-#if defined(CONFIG_PANEL_NOTIFICATIONS)
-#include <linux/panel_notifier.h>
-
-#define PANEL_NOTIFY(note) { \
-	int idx = dsi_panel_get_index(panel); \
-	panel_notify(note, (void *)&idx); \
-}
-#else
-#define PANEL_NOTIFY(...)
-#endif
+#define PANEL_NOTIFY(note) DSI_PANEL_NOTIFY(panel, note)
 
 #include "dsi_display.h"
 #include "dsi_panel.h"
@@ -9985,7 +9976,7 @@ int dsi_panel_post_switch(struct dsi_panel *panel)
 }
 
 #if defined(CONFIG_PANEL_NOTIFICATIONS)
-static inline int dsi_panel_get_index(struct dsi_panel *panel)
+int dsi_panel_get_index(struct dsi_panel *panel)
 {
 	struct dsi_display *dsi_display =
 			container_of(panel->host, struct dsi_display, host);
