@@ -351,11 +351,16 @@ void dsi_hfi_prop_handler(u32 hfi_uid, u32 prop, void *payload, u32 size,
 			display_hfi->mode_valid = true;
 		break;
 	case HFI_COMMAND_DISPLAY_POWER_CONTROL:
-		rc = dsi_display_hfi_power_supplies(display,
+		if (payload && size >= 2) {
+			rc = dsi_display_hfi_power_supplies(display,
 								((u32 *)payload)[0],
 								((bool *)payload)[1]);
-		if (rc)
-			DSI_ERR("Could not power on supplies\n");
+			if (rc)
+				DSI_ERR("Could not power on supplies rc: %d\n", rc);
+		} else {
+			DSI_ERR("invalid payload: 0x%pK or size: %u to power on supplies\n",
+				payload, size);
+		}
 		break;
 	case HFI_COMMAND_DISPLAY_DISABLE:
 		msleep(20);
@@ -793,6 +798,19 @@ static enum hfi_panel_modes dsi_get_panel_op_mode_helper(struct dsi_panel *panel
 		mode = HFI_PANEL_VIDEO_MODE_PSR_8_BIT;
 
 	return mode;
+}
+
+static enum hfi_panel_display_type dsi_get_display_type_helper(struct dsi_display *display)
+{
+	if (!display || !display->display_type)
+		return HFI_PANEL_DISPLAY_TYPE_NONE;
+
+	if (!strcmp(display->display_type, "primary"))
+		return HFI_PANEL_DISPLAY_TYPE_BUILT_IN_0;
+	else if (!strcmp(display->display_type, "secondary"))
+		return HFI_PANEL_DISPLAY_TYPE_BUILT_IN_1;
+	else
+		return HFI_PANEL_DISPLAY_TYPE_BUILT_IN_2;
 }
 
 static enum hfi_panel_vsync_source dsi_get_panel_vsync_src(struct dsi_display *display)
@@ -1365,6 +1383,7 @@ static void dsi_hfi_populate_panel_generic_caps(struct dsi_display *display,
 					struct dsi_panel_generic_caps *panel_generic_caps)
 {
 	panel_generic_caps->panel_type = dsi_get_panel_type_helper(panel);
+	panel_generic_caps->display_type = dsi_get_display_type_helper(display);
 	panel_generic_caps->color_order_type = dsi_get_panel_color_order_type(panel);
 	panel_generic_caps->dma_trigger_type =
 		dsi_get_panel_trigger_type_helper(panel->host_config.dma_cmd_trigger);
@@ -1593,6 +1612,7 @@ static int dsi_hfi_append_panel_generic_caps(struct hfi_cmdbuf_t *buffer,
 	 */
 	struct dsi_value_to_prop_lookup dsi_hfi_gen_props_map[] = {
 		{panel_generic_caps.panel_type, HFI_PROPERTY_PANEL_PHYSICAL_TYPE, true},
+		{panel_generic_caps.display_type, HFI_PROPERTY_PANEL_DISPLAY_TYPE, true},
 		{panel_generic_caps.color_order_type, HFI_PROPERTY_PANEL_COLOR_ORDER, true},
 		{panel_generic_caps.dma_trigger_type, HFI_PROPERTY_PANEL_DMA_TRIGGER, true},
 		{panel_generic_caps.mdp_trigger_type, HFI_PROPERTY_PANEL_STREAM_TRIGGER, true},
@@ -1872,7 +1892,7 @@ static int dsi_hfi_send_panel_timing_modes(struct dsi_display *display,
 		return -EINVAL;
 
 	/* Init timing mode cap cmd send */
-	const u32 total_modes = display->panel->num_timing_nodes;
+	const u32 total_modes = display->panel->num_display_modes;
 	u32 start = 0;
 	u32 batch_idx = 0;
 	struct hfi_cmdbuf_t *buffer;
