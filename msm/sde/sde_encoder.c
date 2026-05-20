@@ -5094,7 +5094,6 @@ void sde_encoder_register_vblank_callback(struct drm_encoder *drm_enc,
 	if (sde_enc->hal_ops.enable_hw_event[disp_op]) {
 		sde_enc->hal_ops.enable_hw_event[disp_op](sde_enc,
 				MSM_ENC_VBLANK, vbl_cb ? true : false);
-		goto exit;
 	}
 
 	for (i = 0; i < sde_enc->num_phys_encs; i++) {
@@ -5115,7 +5114,7 @@ void sde_encoder_register_vblank_callback(struct drm_encoder *drm_enc,
 				phys->ops.control_vblank_irq(phys, enable);
 		}
 	}
-exit:
+
 	sde_enc->vblank_enabled = enable;
 }
 
@@ -7016,9 +7015,10 @@ void sde_encoder_early_wakeup(struct drm_encoder *drm_enc)
 	priv = drm_enc->dev->dev_private;
 	sde_enc = to_sde_encoder_virt(drm_enc);
 
-	if (!sde_encoder_check_curr_mode(drm_enc, MSM_DISPLAY_CMD_MODE)) {
+	if (!sde_encoder_check_curr_mode(drm_enc, MSM_DISPLAY_CMD_MODE) &&
+		!sde_enc->disp_info.vrr_caps.video_psr_support) {
 		SDE_DEBUG_ENC(sde_enc,
-			"should only early wake up command mode display\n");
+			"should only early wake up command mode or VHM mode display\n");
 		return;
 	}
 

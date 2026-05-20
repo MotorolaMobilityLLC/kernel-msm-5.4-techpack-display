@@ -127,6 +127,9 @@ static int hfi_crtc_setup_resource_cfg(struct sde_crtc_state *cstate, struct sde
 	struct hfi_resource_cfg lm_cfg;
 	int rc = 0;
 	int num_mixers;
+	bool is_cmd;
+
+	is_cmd = (sde_crtc_get_intf_mode(&sde_crtc->base, &cstate->base) == INTF_MODE_CMD);
 
 	num_mixers = get_num_mixers(cstate, sde_crtc);
 
@@ -140,10 +143,15 @@ static int hfi_crtc_setup_resource_cfg(struct sde_crtc_state *cstate, struct sde
 		lm_cfg.resource_idx = cstate->ds_cfg[0].idx;
 		lm_cfg.width = cstate->ds_cfg[0].lm_width;
 		lm_cfg.height = cstate->ds_cfg[0].lm_height;
+	} else if (is_cmd) {
+		lm_cfg.res_type = HFI_RESOURCE_LM;
+		lm_cfg.resource_idx = 0;
+		lm_cfg.width = cstate->lm_roi[0].w;
+		lm_cfg.height = cstate->lm_roi[0].h;
 	} else {
 		lm_cfg.res_type = HFI_RESOURCE_LM;
 		lm_cfg.resource_idx = 0;
-		lm_cfg.width =  0;
+		lm_cfg.width = 0;
 		lm_cfg.height = 0;
 	}
 
@@ -893,6 +901,10 @@ static void hfi_crtc_prop_handler(u32 obj_id, u32 cmd_id,
 
 	switch (cmd_id) {
 	case HFI_COMMAND_DISPLAY_EVENT_LTM:
+		if (!payload) {
+			SDE_ERROR("Invalid LTM event payload %pK\n", payload);
+			return;
+		}
 		event_payload = (struct hfi_display_ltm_event_resp *)payload;
 		if (event_payload->event_type == HFI_LTM_HIST_DONE)
 			sde_crtc->crtc_event_cb(sde_crtc, DRM_EVENT_LTM_HIST, event_payload);
@@ -904,6 +916,10 @@ static void hfi_crtc_prop_handler(u32 obj_id, u32 cmd_id,
 			SDE_ERROR("unknown LTM event type %d\n", event_payload->event_type);
 		break;
 	case HFI_COMMAND_DISPLAY_EVENT_RGB_HIST: {
+		if (!payload) {
+			SDE_ERROR("Invalid RGB hist event payload %pK\n", payload);
+			return;
+		}
 		struct hfi_display_rgb_hist_event_resp *event_payload;
 
 		event_payload = payload;
@@ -924,6 +940,10 @@ static void hfi_crtc_prop_handler(u32 obj_id, u32 cmd_id,
 	}
 	case HFI_COMMAND_DISPLAY_EVENT_PA_HIST:
 	{
+		if (!payload) {
+			SDE_ERROR("Invalid PA hist event payload %pK\n", payload);
+			return;
+		}
 		struct hfi_display_pa_hist_event_resp *event_payload;
 
 		event_payload = (struct hfi_display_pa_hist_event_resp *)payload;
@@ -931,10 +951,7 @@ static void hfi_crtc_prop_handler(u32 obj_id, u32 cmd_id,
 			SDE_ERROR("Invalid size for pa hist event, size %d\n", size);
 			return;
 		}
-		if (event_payload)
-			sde_crtc->crtc_event_cb(sde_crtc, DRM_EVENT_HISTOGRAM, event_payload);
-		else
-			SDE_ERROR("Invalid PA Hist event payload\n");
+		sde_crtc->crtc_event_cb(sde_crtc, DRM_EVENT_HISTOGRAM, event_payload);
 		break;
 	}
 	case HFI_COMMAND_DISPLAY_EVENT_SPR_OPR: {

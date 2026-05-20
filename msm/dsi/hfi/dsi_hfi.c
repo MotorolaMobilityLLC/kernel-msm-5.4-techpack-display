@@ -351,11 +351,16 @@ void dsi_hfi_prop_handler(u32 hfi_uid, u32 prop, void *payload, u32 size,
 			display_hfi->mode_valid = true;
 		break;
 	case HFI_COMMAND_DISPLAY_POWER_CONTROL:
-		rc = dsi_display_hfi_power_supplies(display,
+		if (payload && size >= 2) {
+			rc = dsi_display_hfi_power_supplies(display,
 								((u32 *)payload)[0],
 								((bool *)payload)[1]);
-		if (rc)
-			DSI_ERR("Could not power on supplies\n");
+			if (rc)
+				DSI_ERR("Could not power on supplies rc: %d\n", rc);
+		} else {
+			DSI_ERR("invalid payload: 0x%pK or size: %u to power on supplies\n",
+				payload, size);
+		}
 		break;
 	case HFI_COMMAND_DISPLAY_DISABLE:
 		msleep(20);
@@ -482,7 +487,7 @@ int dsi_display_hfi_send_cmd_buf(struct dsi_display *display,
 	}
 
 	if (rc) {
-		SDE_ERROR("failed to send hfi_cmd 0x%x display_id: %d\n", hfi_cmd, obj_id);
+		DSI_ERR("failed to send hfi_cmd 0x%x display_id: %d\n", hfi_cmd, obj_id);
 		return rc;
 	}
 
@@ -793,6 +798,19 @@ static enum hfi_panel_modes dsi_get_panel_op_mode_helper(struct dsi_panel *panel
 		mode = HFI_PANEL_VIDEO_MODE_PSR_8_BIT;
 
 	return mode;
+}
+
+static enum hfi_panel_display_type dsi_get_display_type_helper(struct dsi_display *display)
+{
+	if (!display || !display->display_type)
+		return HFI_PANEL_DISPLAY_TYPE_NONE;
+
+	if (!strcmp(display->display_type, "primary"))
+		return HFI_PANEL_DISPLAY_TYPE_BUILT_IN_0;
+	else if (!strcmp(display->display_type, "secondary"))
+		return HFI_PANEL_DISPLAY_TYPE_BUILT_IN_1;
+	else
+		return HFI_PANEL_DISPLAY_TYPE_BUILT_IN_2;
 }
 
 static enum hfi_panel_vsync_source dsi_get_panel_vsync_src(struct dsi_display *display)
@@ -1365,6 +1383,7 @@ static void dsi_hfi_populate_panel_generic_caps(struct dsi_display *display,
 					struct dsi_panel_generic_caps *panel_generic_caps)
 {
 	panel_generic_caps->panel_type = dsi_get_panel_type_helper(panel);
+	panel_generic_caps->display_type = dsi_get_display_type_helper(display);
 	panel_generic_caps->color_order_type = dsi_get_panel_color_order_type(panel);
 	panel_generic_caps->dma_trigger_type =
 		dsi_get_panel_trigger_type_helper(panel->host_config.dma_cmd_trigger);
@@ -1593,6 +1612,7 @@ static int dsi_hfi_append_panel_generic_caps(struct hfi_cmdbuf_t *buffer,
 	 */
 	struct dsi_value_to_prop_lookup dsi_hfi_gen_props_map[] = {
 		{panel_generic_caps.panel_type, HFI_PROPERTY_PANEL_PHYSICAL_TYPE, true},
+		{panel_generic_caps.display_type, HFI_PROPERTY_PANEL_DISPLAY_TYPE, true},
 		{panel_generic_caps.color_order_type, HFI_PROPERTY_PANEL_COLOR_ORDER, true},
 		{panel_generic_caps.dma_trigger_type, HFI_PROPERTY_PANEL_DMA_TRIGGER, true},
 		{panel_generic_caps.mdp_trigger_type, HFI_PROPERTY_PANEL_STREAM_TRIGGER, true},
@@ -1767,63 +1787,63 @@ static int _dsi_hfi_append_panel_timing_caps(struct dsi_display_hfi *display_hfi
 		hfi_util_kv_helper_reset(display_hfi->kv_props);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_INDEX, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_INDEX, 0,
 			sizeof(timing_caps->panel_index) / sizeof(u32)),
 			(void *)&timing_caps->panel_index);
 		kv_size += sizeof(timing_caps->panel_index);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_CLOCKRATE, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_CLOCKRATE, 0,
 			sizeof(timing_caps->clockrate) / sizeof(u32)),
 			(void *)&timing_caps->clockrate);
 		kv_size += sizeof(timing_caps->clockrate);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_FRAMERATE, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_FRAMERATE, 0,
 			sizeof(timing_caps->framerate) / sizeof(u32)),
 			(void *)&timing_caps->framerate);
 		kv_size += sizeof(timing_caps->framerate);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_JITTER, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_JITTER, 0,
 			sizeof(timing_caps->panel_jitter) / sizeof(u32)),
 			(void *)&timing_caps->panel_jitter);
 		kv_size += sizeof(timing_caps->panel_jitter);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_RESOLUTION_DATA, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_RESOLUTION_DATA, 0,
 			sizeof(timing_caps->res_data) / sizeof(u32)),
 			(void *)&timing_caps->res_data);
 		kv_size += sizeof(timing_caps->res_data);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_COMPRESSION_DATA, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_COMPRESSION_DATA, 0,
 			sizeof(timing_caps->compression_params) / sizeof(u32)),
 			(void *)&timing_caps->compression_params);
 		kv_size += sizeof(timing_caps->compression_params);
 
 		if (timing_caps->rc_override_enabled) {
 			hfi_util_kv_helper_add(display_hfi->kv_props,
-				HFI_PACKKEY(HFI_PROPERTY_PANEL_COMPRESSION_RC_OVERRIDE, idx,
+				HFI_PACKKEY(HFI_PROPERTY_PANEL_COMPRESSION_RC_OVERRIDE, 0,
 				sizeof(timing_caps->rc_override) / sizeof(u32)),
 				(void *)&timing_caps->rc_override);
 			kv_size += sizeof(timing_caps->rc_override);
 		}
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_DISPLAY_TOPOLOGY, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_DISPLAY_TOPOLOGY, 0,
 			sizeof(timing_caps->topology) / sizeof(u32)),
 			(void *)&timing_caps->topology);
 		kv_size += sizeof(timing_caps->topology);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_DEFAULT_TOPOLOGY_INDEX, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_DEFAULT_TOPOLOGY_INDEX, 0,
 			sizeof(timing_caps->top_index) / sizeof(u32)),
 			(void *)&timing_caps->top_index);
 		kv_size += sizeof(timing_caps->top_index);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_DCS_CMD_INFO, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_DCS_CMD_INFO, 0,
 			((sizeof(struct dsi_hfi_panel_per_cmd_type) / sizeof(u32)) *
 			timing_caps->payload.count + 1)),
 			(void *)&timing_caps->payload);
@@ -1831,7 +1851,7 @@ static int _dsi_hfi_append_panel_timing_caps(struct dsi_display_hfi *display_hfi
 			timing_caps->payload.count + 1) * sizeof(u32);
 
 		hfi_util_kv_helper_add(display_hfi->kv_props,
-			HFI_PACKKEY(HFI_PROPERTY_PANEL_DPHY_TIMINGS, idx,
+			HFI_PACKKEY(HFI_PROPERTY_PANEL_DPHY_TIMINGS, 0,
 			sizeof(timing_caps->phy_timings_payload) / sizeof(u32)),
 			(void *)&timing_caps->phy_timings_payload);
 		kv_size += sizeof(timing_caps->phy_timings_payload);
@@ -1850,7 +1870,7 @@ static int _dsi_hfi_append_panel_timing_caps(struct dsi_display_hfi *display_hfi
 
 		if (rc)
 			DSI_ERR("Failed to add caps for timing node:%d, rc = %d",
-					i, rc);
+					idx, rc);
 	}
 	return rc;
 }
@@ -1872,7 +1892,7 @@ static int dsi_hfi_send_panel_timing_modes(struct dsi_display *display,
 		return -EINVAL;
 
 	/* Init timing mode cap cmd send */
-	const u32 total_modes = display->panel->num_timing_nodes;
+	const u32 total_modes = display->panel->num_display_modes;
 	u32 start = 0;
 	u32 batch_idx = 0;
 	struct hfi_cmdbuf_t *buffer;
