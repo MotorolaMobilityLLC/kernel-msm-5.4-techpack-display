@@ -260,6 +260,7 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 	}
 
 	display->panel->panel_initialized = true;
+	display->panel->panel_send_cmd = true;
 
 	DSI_PANEL_NOTIFY(display->panel, PANEL_EVENT_PRE_DISPLAY_ON);
 
@@ -300,6 +301,30 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 		}
 	}
 	mutex_unlock(&display->panel->panel_lock);
+
+	if (display->panel->param_cmds &&
+			display->panel->param_cmds[PARAM_HBM_ID].value != HBM_OFF_STATE) {
+		struct msm_param_info hbm_param_info;
+		int cached_hbm_val = display->panel->param_cmds[PARAM_HBM_ID].value;
+
+		DSI_INFO("-: ensure cached HBM mode %d is set\n", cached_hbm_val);
+		display->panel->param_cmds[PARAM_HBM_ID].value = HBM_OFF_STATE;
+
+		hbm_param_info.param_idx = PARAM_HBM_ID;
+		hbm_param_info.value = cached_hbm_val;
+		dsi_display_set_param(display, &hbm_param_info);
+	}
+
+	if (display->panel->dc_state) {
+		struct msm_param_info dc_param_info;
+
+		DSI_INFO("-: ensure dc mode is set\n");
+		dc_param_info.param_idx = PARAM_DC_ID;
+		dc_param_info.value = 0;
+		dsi_display_set_param(display, &dc_param_info);
+		dc_param_info.value = 1;
+		dsi_display_set_param(display, &dc_param_info);
+	}
 
 error:
 	return rc;
@@ -411,6 +436,7 @@ int dsi_display_hfi_disable(struct dsi_display *display)
 	}
 
 	display->panel->panel_initialized = false;
+	display->panel->panel_send_cmd = false;
 
 	DSI_PANEL_NOTIFY(display->panel, PANEL_EVENT_DISPLAY_OFF);
 
