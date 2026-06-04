@@ -177,6 +177,8 @@ static struct sde_crtc_custom_events custom_events[] = {
 #define MAX_FRAME_COUNT			1000
 #define MILI_TO_MICRO			1000
 
+#define PM_QOS_FPS_THRESHOLD	30
+
 #define SKIP_STAGING_PIPE_ZPOS		255
 
 static void sde_crtc_install_noise_layer_properties(struct sde_crtc *sde_crtc,
@@ -1121,7 +1123,9 @@ static struct sde_connector_state *_sde_crtc_get_sde_connector_state(struct drm_
 			if (!conn_state || conn_state->crtc != crtc)
 				continue;
 
-			if (conn->connector_type == DRM_MODE_CONNECTOR_VIRTUAL)
+			if (conn->connector_type == DRM_MODE_CONNECTOR_VIRTUAL &&
+				sde_connector_get_property(conn_state,
+					CONNECTOR_PROP_WB_USAGE_TYPE) == WB_USAGE_CWB)
 				continue;
 
 			c_conn_state = to_sde_connector_state(conn_state);
@@ -1133,7 +1137,9 @@ static struct sde_connector_state *_sde_crtc_get_sde_connector_state(struct drm_
 			if (conn->state && (conn->state->crtc != crtc))
 				continue;
 
-			if (conn->connector_type == DRM_MODE_CONNECTOR_VIRTUAL)
+			if (conn->connector_type == DRM_MODE_CONNECTOR_VIRTUAL &&
+				sde_connector_get_property(conn->state,
+					CONNECTOR_PROP_WB_USAGE_TYPE) == WB_USAGE_CWB)
 				continue;
 
 			c_conn_state = to_sde_connector_state(conn->state);
@@ -3988,6 +3994,34 @@ static void _sde_crtc_frame_done_notify(struct drm_crtc *crtc,
 	}
 }
 
+static inline void sde_crtc_pm_qos_update(struct drm_crtc *crtc, bool add)
+{
+	struct drm_encoder *drm_enc;
+
+	if (!crtc || !crtc->dev) {
+		SDE_ERROR("Invalid crtc or dev");
+		return;
+	}
+
+	if (drm_mode_vrefresh(&crtc->mode) > PM_QOS_FPS_THRESHOLD)
+		return;
+
+	drm_for_each_encoder(drm_enc, crtc->dev) {
+		if (drm_enc->crtc != crtc)
+			continue;
+
+		if (sde_encoder_in_clone_mode(drm_enc) ||
+			!sde_encoder_check_curr_mode(drm_enc, MSM_DISPLAY_CMD_MODE))
+			continue;
+
+		if (add)
+			sde_encoder_pm_qos_add_request(drm_enc);
+		else
+			sde_encoder_pm_qos_remove_request(drm_enc);
+		break;
+	}
+}
+
 static void sde_crtc_frame_event_work(struct kthread_work *work)
 {
 	struct msm_drm_private *priv;
@@ -4070,6 +4104,9 @@ static void sde_crtc_frame_event_work(struct kthread_work *work)
 		sde_fence_signal(sde_crtc->output_fence, fevent->ts,
 				(fevent->event & SDE_ENCODER_FRAME_EVENT_ERROR)
 				? SDE_FENCE_SIGNAL_ERROR : SDE_FENCE_SIGNAL, NULL);
+
+		sde_crtc_pm_qos_update(crtc, false);
+
 		_sde_crtc_frame_done_notify(crtc, fevent);
 		SDE_ATRACE_END("signal_release_fence");
 	}
@@ -4084,6 +4121,7 @@ static void sde_crtc_frame_event_work(struct kthread_work *work)
 		_sde_crtc_retire_event(fevent->connector, fevent->ts,
 				(fevent->event & SDE_ENCODER_FRAME_EVENT_ERROR)
 				? SDE_FENCE_SIGNAL_ERROR : SDE_FENCE_SIGNAL);
+		sde_crtc_pm_qos_update(crtc, true);
 	}
 
 	if (fevent->event & SDE_ENCODER_FRAME_EVENT_PANEL_DEAD)
@@ -8364,6 +8402,10 @@ static void sde_crtc_setup_capabilities_blob(struct sde_kms_info *info,
 
 	sde_kms_info_add_keyint(info, "has_demura_single_rect_support",
 			catalog->has_demura_single_rect_support);
+
+	if (test_bit(SDE_FEATURE_BATCH_COMMIT, catalog->features) &&
+			test_bit(SDE_FEATURE_GMU_REPROJ, catalog->features))
+		sde_kms_info_add_keyint(info, "max_lsr_batch_size", 2);
 }
 
 /**
@@ -8590,6 +8632,23 @@ static void sde_crtc_install_properties(struct drm_crtc *crtc,
 			IS_DISP_OP_HFI(priv->disp_op) ? 1 : 0,
 			CRTC_PROP_DISPLAY_OP);
 
+	if (test_bit(SDE_FEATURE_BATCH_COMMIT, catalog->features)) {
+		static const struct drm_prop_enum_list e_batch_type[] = {
+			{MSM_MDP_BATCH_TYPE_NONE, "batch_type_none"},
+			{MSM_MDP_BATCH_TYPE_LSR,  "batch_type_lsr"},
+		};
+		msm_property_install_range(&sde_crtc->property_info,
+			"batch_size", 0x0, 0, U32_MAX, 0,
+			CRTC_PROP_BATCH_SIZE);
+		msm_property_install_range(&sde_crtc->property_info,
+			"batch_index", 0x0, 0, U32_MAX, 0,
+			CRTC_PROP_BATCH_INDEX);
+		msm_property_install_enum(&sde_crtc->property_info,
+			"batch_type", 0x0, 0, e_batch_type,
+			ARRAY_SIZE(e_batch_type), 0,
+			CRTC_PROP_BATCH_TYPE);
+	}
+
 	vfree(info);
 }
 
@@ -8611,9 +8670,13 @@ static int _sde_crtc_get_output_fence(struct drm_crtc *crtc,
 	struct sde_crtc *sde_crtc;
 	struct sde_crtc_state *cstate;
 	struct sde_kms *sde_kms;
+	struct drm_connector *conn;
+	struct drm_connector_state *new_conn_state;
 	uint32_t offset;
+	uint64_t lp_val;
 	bool is_vid = false;
 	bool is_wb = false;
+	bool is_doze_mode = false;
 	int lsr_opmode;
 	struct drm_encoder *encoder;
 	struct sde_hw_ctl *hw_ctl = NULL;
@@ -8633,6 +8696,21 @@ static int _sde_crtc_get_output_fence(struct drm_crtc *crtc,
 
 		if (is_vid || is_wb)
 			break;
+
+		if (!is_doze_mode && IS_DISP_OP_HFI(disp_op)) {
+			conn = sde_encoder_get_connector(crtc->dev, encoder);
+			if (conn) {
+				new_conn_state = drm_atomic_get_new_connector_state(
+					state->state, conn);
+				if (new_conn_state) {
+					lp_val = sde_connector_get_property(
+						new_conn_state, CONNECTOR_PROP_LP);
+					if (lp_val == SDE_MODE_DPMS_LP1 ||
+					    lp_val == SDE_MODE_DPMS_LP2)
+						is_doze_mode = true;
+				}
+			}
+		}
 	}
 
 	lsr_opmode = sde_crtc_check_for_lsr_opmode(crtc, (struct drm_crtc_state *)state);
@@ -8662,7 +8740,7 @@ static int _sde_crtc_get_output_fence(struct drm_crtc *crtc,
 	 * can be triggered only after the next frame-update.
 	 */
 	if (is_vid || lsr_opmode == WB_REPRO ||
-				(IS_DISP_OP_HFI(disp_op) && !is_wb && !lsr_opmode))
+				(IS_DISP_OP_HFI(disp_op) && !is_wb && !lsr_opmode && !is_doze_mode))
 		offset++;
 
 	/*
