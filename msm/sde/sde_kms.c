@@ -1891,6 +1891,8 @@ static void sde_kms_wait_for_commit_done(struct msm_kms *kms,
 	struct drm_device *dev;
 	int ret;
 	bool cwb_disabling;
+	enum msm_disp_op disp_op;
+	struct sde_encoder_virt *sde_enc;
 
 	if (!kms || !crtc || !crtc->state) {
 		SDE_ERROR("invalid params\n");
@@ -1917,6 +1919,7 @@ static void sde_kms_wait_for_commit_done(struct msm_kms *kms,
 
 	SDE_ATRACE_BEGIN("sde_kms_wait_for_commit_done");
 	list_for_each_entry(encoder, &dev->mode_config.encoder_list, head) {
+		disp_op = sde_encoder_get_disp_op(encoder);
 		cwb_disabling = false;
 		if (encoder->crtc != crtc) {
 			cwb_disabling = sde_encoder_is_cwb_disabling(encoder, crtc);
@@ -1941,6 +1944,21 @@ static void sde_kms_wait_for_commit_done(struct msm_kms *kms,
 					ret, SDE_EVTLOG_ERROR);
 			sde_crtc_request_frame_reset(crtc, encoder);
 			break;
+		}
+
+		/*
+		 * For HFI CWB disable: the FRAME_CAPTURE_COMPLETE wait just
+		 * completed above.  Now it is safe to deregister the event.
+		 */
+		if (cwb_disabling && IS_DISP_OP_HFI(sde_kms_get_disp_op(sde_kms))) {
+			sde_enc = to_sde_encoder_virt(encoder);
+
+			if (sde_enc->hal_ops.deregister_cwb_events[disp_op]) {
+				ret = sde_enc->hal_ops.deregister_cwb_events[disp_op](sde_enc);
+				if (ret)
+					SDE_ERROR("crtc:%d enc:%d deregister failed ret:%d\n",
+							DRMID(crtc), DRMID(encoder), ret);
+			}
 		}
 
 		sde_encoder_hw_fence_error_handle(encoder);
@@ -2943,8 +2961,8 @@ static int _sde_kms_drm_obj_init(struct sde_kms *sde_kms)
 	int primary_planes_idx = 0, i, ret;
 	int max_crtc_count;
 
-	u32 sspp_id[MAX_PLANES];
-	u32 master_plane_id[MAX_PLANES];
+	u32 sspp_id[MAX_PLANES] = {0};
+	u32 master_plane_id[MAX_PLANES] = {0};
 	u32 dummy_mixer_count = 0;
 
 	if (!sde_kms || !sde_kms->dev || !sde_kms->dev->dev) {
@@ -2984,9 +3002,9 @@ static int _sde_kms_drm_obj_init(struct sde_kms *sde_kms)
 
 		plane = sde_plane_init(dev, catalog->sspp[i].id, primary,
 				(1UL << max_crtc_count) - 1, 0);
-		if (IS_ERR(plane)) {
+		if (IS_ERR_OR_NULL(plane)) {
 			SDE_ERROR("sde_plane_init failed\n");
-			ret = PTR_ERR(plane);
+			ret = IS_ERR(plane) ? PTR_ERR(plane) : -EINVAL;
 			goto fail;
 		}
 		priv->planes[priv->num_planes++] = plane;
@@ -3917,7 +3935,7 @@ static int _sde_kms_validate_vm_request(struct drm_atomic_state *state, struct s
 		enum sde_crtc_vm_req vm_req, bool vm_owns_hw)
 {
 	struct drm_crtc *crtc, *active_crtc = NULL, *global_active_crtc = NULL;
-	struct drm_crtc_state *new_cstate, *old_cstate, *active_cstate;
+	struct drm_crtc_state *new_cstate, *old_cstate, *active_cstate = NULL;
 	struct drm_encoder *encoder;
 	struct drm_connector *connector;
 	struct drm_connector_state *new_connstate;
@@ -3927,7 +3945,7 @@ static int _sde_kms_validate_vm_request(struct drm_atomic_state *state, struct s
 	struct dsi_display *dsi_display;
 	uint32_t i, commit_crtc_cnt = 0, global_crtc_cnt = 0;
 	uint32_t crtc_encoder_cnt = 0;
-	enum sde_crtc_idle_pc_state idle_pc_state;
+	enum sde_crtc_idle_pc_state idle_pc_state = IDLE_PC_NONE;
 	int rc = 0;
 
 	for_each_oldnew_crtc_in_state(state, crtc, old_cstate, new_cstate, i) {
@@ -3994,6 +4012,10 @@ static int _sde_kms_validate_vm_request(struct drm_atomic_state *state, struct s
 	}
 
 	if ((vm_req == VM_REQ_ACQUIRE) && !vm_owns_hw) {
+		if (!vm_ops) {
+			SDE_ERROR("invalid vm_ops for VM_REQ_ACQUIRE\n");
+			return -EINVAL;
+		}
 		rc = vm_ops->vm_acquire(sde_kms);
 		if (rc) {
 			SDE_ERROR("VM acquire failed; hw_owner:%d, rc:%d\n", vm_owns_hw, rc);
