@@ -867,12 +867,12 @@ static int hfi_crtc_debugfs_misr_read(struct sde_crtc *sde_crtc)
 
 }
 #else
-static int hfi_crtc_debugfs_misr_setup(struct sde_crtc *sde_crtc)
+int hfi_crtc_debugfs_misr_setup(struct sde_crtc *sde_crtc)
 {
 	return 0;
 }
 
-static int hfi_crtc_debugfs_misr_read(struct sde_crtc *sde_crtc)
+int hfi_crtc_debugfs_misr_read(struct sde_crtc *sde_crtc)
 {
 	return 0;
 }
