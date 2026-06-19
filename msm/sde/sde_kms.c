@@ -1556,7 +1556,7 @@ static void _sde_kms_release_splash_resource(struct sde_kms *sde_kms,
 	for (i = 0; i < MAX_SPLASH_DISPLAYS; i++) {
 		splash_display = &sde_kms->splash_data.splash_display[i];
 		if (IS_DISP_OP_HFI(priv->disp_op) && splash_display->cont_splash_enabled) {
-			if (splash_display->splash_encoder == best_encoder) {
+			if (splash_display->encoder == best_encoder) {
 				_sde_kms_free_splash_display_data(sde_kms, splash_display);
 				break;
 			}
@@ -1891,6 +1891,8 @@ static void sde_kms_wait_for_commit_done(struct msm_kms *kms,
 	struct drm_device *dev;
 	int ret;
 	bool cwb_disabling;
+	enum msm_disp_op disp_op;
+	struct sde_encoder_virt *sde_enc;
 
 	if (!kms || !crtc || !crtc->state) {
 		SDE_ERROR("invalid params\n");
@@ -1917,6 +1919,7 @@ static void sde_kms_wait_for_commit_done(struct msm_kms *kms,
 
 	SDE_ATRACE_BEGIN("sde_kms_wait_for_commit_done");
 	list_for_each_entry(encoder, &dev->mode_config.encoder_list, head) {
+		disp_op = sde_encoder_get_disp_op(encoder);
 		cwb_disabling = false;
 		if (encoder->crtc != crtc) {
 			cwb_disabling = sde_encoder_is_cwb_disabling(encoder, crtc);
@@ -1941,6 +1944,21 @@ static void sde_kms_wait_for_commit_done(struct msm_kms *kms,
 					ret, SDE_EVTLOG_ERROR);
 			sde_crtc_request_frame_reset(crtc, encoder);
 			break;
+		}
+
+		/*
+		 * For HFI CWB disable: the FRAME_CAPTURE_COMPLETE wait just
+		 * completed above.  Now it is safe to deregister the event.
+		 */
+		if (cwb_disabling && IS_DISP_OP_HFI(sde_kms_get_disp_op(sde_kms))) {
+			sde_enc = to_sde_encoder_virt(encoder);
+
+			if (sde_enc->hal_ops.deregister_cwb_events[disp_op]) {
+				ret = sde_enc->hal_ops.deregister_cwb_events[disp_op](sde_enc);
+				if (ret)
+					SDE_ERROR("crtc:%d enc:%d deregister failed ret:%d\n",
+							DRMID(crtc), DRMID(encoder), ret);
+			}
 		}
 
 		sde_encoder_hw_fence_error_handle(encoder);
@@ -2943,8 +2961,8 @@ static int _sde_kms_drm_obj_init(struct sde_kms *sde_kms)
 	int primary_planes_idx = 0, i, ret;
 	int max_crtc_count;
 
-	u32 sspp_id[MAX_PLANES];
-	u32 master_plane_id[MAX_PLANES];
+	u32 sspp_id[MAX_PLANES] = {0};
+	u32 master_plane_id[MAX_PLANES] = {0};
 	u32 dummy_mixer_count = 0;
 
 	if (!sde_kms || !sde_kms->dev || !sde_kms->dev->dev) {
@@ -2984,9 +3002,9 @@ static int _sde_kms_drm_obj_init(struct sde_kms *sde_kms)
 
 		plane = sde_plane_init(dev, catalog->sspp[i].id, primary,
 				(1UL << max_crtc_count) - 1, 0);
-		if (IS_ERR(plane)) {
+		if (IS_ERR_OR_NULL(plane)) {
 			SDE_ERROR("sde_plane_init failed\n");
-			ret = PTR_ERR(plane);
+			ret = IS_ERR(plane) ? PTR_ERR(plane) : -EINVAL;
 			goto fail;
 		}
 		priv->planes[priv->num_planes++] = plane;
@@ -3917,7 +3935,7 @@ static int _sde_kms_validate_vm_request(struct drm_atomic_state *state, struct s
 		enum sde_crtc_vm_req vm_req, bool vm_owns_hw)
 {
 	struct drm_crtc *crtc, *active_crtc = NULL, *global_active_crtc = NULL;
-	struct drm_crtc_state *new_cstate, *old_cstate, *active_cstate;
+	struct drm_crtc_state *new_cstate, *old_cstate, *active_cstate = NULL;
 	struct drm_encoder *encoder;
 	struct drm_connector *connector;
 	struct drm_connector_state *new_connstate;
@@ -3927,7 +3945,7 @@ static int _sde_kms_validate_vm_request(struct drm_atomic_state *state, struct s
 	struct dsi_display *dsi_display;
 	uint32_t i, commit_crtc_cnt = 0, global_crtc_cnt = 0;
 	uint32_t crtc_encoder_cnt = 0;
-	enum sde_crtc_idle_pc_state idle_pc_state;
+	enum sde_crtc_idle_pc_state idle_pc_state = IDLE_PC_NONE;
 	int rc = 0;
 
 	for_each_oldnew_crtc_in_state(state, crtc, old_cstate, new_cstate, i) {
@@ -3994,6 +4012,10 @@ static int _sde_kms_validate_vm_request(struct drm_atomic_state *state, struct s
 	}
 
 	if ((vm_req == VM_REQ_ACQUIRE) && !vm_owns_hw) {
+		if (!vm_ops) {
+			SDE_ERROR("invalid vm_ops for VM_REQ_ACQUIRE\n");
+			return -EINVAL;
+		}
 		rc = vm_ops->vm_acquire(sde_kms);
 		if (rc) {
 			SDE_ERROR("VM acquire failed; hw_owner:%d, rc:%d\n", vm_owns_hw, rc);
@@ -4065,6 +4087,21 @@ static int sde_kms_check_vm_request(struct msm_kms *kms,
 
 	if (!vm_ops)
 		return 0;
+
+	/*
+	 * Wait for any in-progress VM HFI ACQUIRE to complete before
+	 * proceeding. A concurrent commit (e.g. FPS switch) slipping
+	 * through during the HFI window can set rsvp_nxt on the encoder,
+	 * causing the TUI-end commit to poll-timeout in sde_rm_reserve().
+	 */
+	if (unlikely(atomic_read(&sde_kms->tui_hfi_in_progress))) {
+		SDE_ATRACE_BEGIN("tui_hfi_wait");
+		if (!wait_event_timeout(sde_kms->tui_hfi_waitq,
+				!atomic_read(&sde_kms->tui_hfi_in_progress),
+				msecs_to_jiffies(33)))
+			SDE_WARN("tui hfi wait timed out, proceeding\n");
+		SDE_ATRACE_END("tui_hfi_wait");
+	}
 
 	if (!vm_ops->vm_request_valid || !vm_ops->vm_owns_hw || !vm_ops->vm_acquire)
 		return -EINVAL;
@@ -4328,7 +4365,10 @@ static int sde_kms_vm_state_update(struct sde_kms *sde_kms,
 	vm_req = sde_crtc_get_property(cstate, CRTC_PROP_VM_REQ_STATE);
 
 	if (IS_DISP_OP_HFI(disp_op) && (vm_req == VM_REQ_ACQUIRE)) {
+		atomic_set(&sde_kms->tui_hfi_in_progress, 1);
 		rc = hfi_kms_set_vm_state(crtc, new_cstate, HFI_DEVICE_RESOURCE_ACQUIRE);
+		atomic_set(&sde_kms->tui_hfi_in_progress, 0);
+		wake_up_all(&sde_kms->tui_hfi_waitq);
 		if (rc) {
 			SDE_ERROR("HFI vm state command failed ret =%u\n", rc);
 			return rc;
@@ -4506,6 +4546,7 @@ static int _sde_kms_update_planes_for_cont_splash(struct sde_kms *sde_kms,
 	enum sde_sspp pipe_id;
 	bool is_virtual;
 	int i;
+	enum msm_disp_op disp_op;
 
 	if (!sde_kms || !splash_display || !crtc) {
 		SDE_ERROR("invalid input args\n");
@@ -4516,6 +4557,7 @@ static int _sde_kms_update_planes_for_cont_splash(struct sde_kms *sde_kms,
 	pipe_info = &splash_display->pipe_info;
 	splash = splash_display->splash;
 	demura = splash_display->demura;
+	disp_op = sde_kms_get_disp_op(sde_kms);
 
 	for (i = 0; i < priv->num_planes; i++) {
 		plane = priv->planes[i];
@@ -4525,7 +4567,8 @@ static int _sde_kms_update_planes_for_cont_splash(struct sde_kms *sde_kms,
 		if ((is_virtual && test_bit(pipe_id, pipe_info->virt_pipes)) ||
 				(!is_virtual && test_bit(pipe_id, pipe_info->pipes))) {
 
-			if (splash && sde_plane_validate_src_addr(plane,
+			if (IS_DISP_OP_HWIO(disp_op) && splash &&
+					sde_plane_validate_src_addr(plane,
 						splash->splash_buf_base,
 						splash->splash_buf_size)) {
 				if (!demura || sde_plane_validate_src_addr(
@@ -4701,6 +4744,52 @@ static struct drm_display_mode *_sde_kms_get_splash_mode(
 	return cur_mode;
 }
 
+static void _sde_kms_hfi_populate_splash_config(struct sde_kms *sde_kms,
+	struct sde_splash_display *splash_display,
+	struct drm_connector *conn, int display_id)
+{
+	struct sde_connector *sde_conn;
+	struct sde_sspp_index_info *pipe_info;
+	u32 lm_mask, active_pipes_mask;
+	int i, lm_idx = 0;
+
+	if (!sde_kms|| !splash_display || !conn)
+		return;
+
+	splash_display->ctl_cnt = 1;
+	splash_display->ctl_ids[0] = (display_id + 1);
+
+	sde_conn = to_sde_connector(conn);
+	lm_mask = sde_conn->lm_mask;
+
+	// Count bits set in lm_mask
+	splash_display->lm_cnt = __builtin_popcount(lm_mask);
+	splash_display->dsc_cnt = splash_display->lm_cnt;
+
+	// Extract LM IDs from the mask
+	for (int bit = 0; bit < 32; bit++) {
+		if (lm_mask & (1 << bit)) {
+			splash_display->lm_ids[lm_idx] = (bit + 1);
+			splash_display->dsc_ids[lm_idx] = (bit + 1);
+			lm_idx++;
+		}
+	}
+
+	active_pipes_mask =
+		sde_kms->hfi_kms->catalog->active_pipes_mask[display_id];
+	pipe_info = &splash_display->pipe_info;
+	for (i = SSPP_VIG0; i < SSPP_MAX; i++) {
+		if (!(active_pipes_mask & BIT(i)))
+			continue;
+
+		if (test_bit(i, pipe_info->pipes) || test_bit(i, pipe_info->virt_pipes))
+			continue;
+
+		set_bit(i, pipe_info->pipes);
+		set_bit(i, pipe_info->virt_pipes);
+	}
+}
+
 static int sde_kms_cont_splash_config(struct msm_kms *kms,
 		struct drm_atomic_state *state)
 {
@@ -4720,6 +4809,7 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 	struct sde_splash_display *splash_display;
 	const char *display_name = NULL;
 	int intf_type;
+	enum msm_disp_op disp_op;
 
 	if (!kms) {
 		SDE_ERROR("invalid kms\n");
@@ -4739,6 +4829,7 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 		return -EINVAL;
 	}
 
+	disp_op = sde_kms_get_disp_op(sde_kms);
 	intf_type = edp_drv_get_num_of_displays(sde_kms->dev) ? INTF_EDP : INTF_DSI;
 
 	if (((sde_kms->splash_data.type == SDE_SPLASH_HANDOFF)
@@ -4765,22 +4856,6 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 			dsi_display = (struct dsi_display *)display;
 			display_name = dsi_display->name;
 			encoder = ((struct dsi_display *)display)->bridge->base.encoder;
-
-			if (IS_DISP_OP_HFI(sde_kms_get_disp_op(sde_kms))) {
-				memset(&info, 0x0, sizeof(info));
-				rc = dsi_display_get_info(NULL, &info, display);
-				if (rc) {
-					SDE_ERROR("get_info %d failed\n", i);
-					continue;
-				}
-
-				if (info.is_connected)
-					splash_display->splash_encoder = encoder;
-
-				/* Skip DSI op splash config */
-				continue;
-			}
-
 		} else if (intf_type == INTF_EDP) {
 			display = sde_kms->edp_displays[i];
 			encoder = ((struct dp_drv *)display)->client->bridge->base.encoder;
@@ -4824,7 +4899,7 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 		priv = sde_kms->dev->dev_private;
 		encoder->crtc = priv->crtcs[i];
 		crtc = encoder->crtc;
-		splash_display->encoder =  encoder;
+		splash_display->encoder = encoder;
 		SDE_DEBUG("for display:%d crtc id[%d]:%d enc id[%d]:%d\n",
 				i, crtc->index, crtc->base.id, encoder->index,
 				encoder->base.id);
@@ -4883,6 +4958,10 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 			mutex_unlock(&dev->mode_config.mutex);
 			sde_irq_update(&sde_kms->base, false);
 		}
+
+		if (intf_type == INTF_DSI && IS_DISP_OP_HFI(disp_op))
+			_sde_kms_hfi_populate_splash_config(sde_kms, splash_display,
+				connector, i);
 
 		crtc->state->encoder_mask = drm_encoder_mask(encoder);
 		crtc->state->connector_mask = drm_connector_mask(connector);
@@ -7050,6 +7129,9 @@ static int sde_kms_hw_init(struct msm_kms *kms)
 	dev->mode_config.max_height = sde_kms->catalog->max_display_height;
 
 	mutex_init(&sde_kms->secure_transition_lock);
+
+	atomic_set(&sde_kms->tui_hfi_in_progress, 0);
+	init_waitqueue_head(&sde_kms->tui_hfi_waitq);
 
 	atomic_set(&sde_kms->detach_sec_cb, 0);
 	atomic_set(&sde_kms->detach_all_cb, 0);

@@ -22,8 +22,8 @@ static u32 _hfi_dbg_read_prop(u32 hfi_prop, u32 *payload, u32 max_words)
 	u32 read = 0;
 	u32 prop_id = HFI_PROP_ID(hfi_prop);
 
-	if (!hfi_dbg) {
-		SDE_ERROR("invalid pointer to hfi_dbg\n");
+	if (!hfi_dbg || !payload) {
+		SDE_ERROR("invalid pointer to hfi_dbg or invalid payload\n");
 		return read;
 	}
 
@@ -238,7 +238,7 @@ static void hfi_dbg_add_va_region(void)
 			hfi_dbg->buff_map.dbg_bus_addr.local_addr);
 }
 #else
-void hfi_dbg_add_va_region(void)
+static void hfi_dbg_add_va_region(void)
 {
 
 }
@@ -525,9 +525,9 @@ void hfi_dbg_destroy(void)
 
 	hfi_adapter_buffer_dealloc(&hfi_kms->hfi_client, &hfi_dbg->base_buf_addr);
 
+	hfi_dbg->base_props = NULL;
+	hfi_dbg = NULL;
+
 	kfree(hfi_dbg->base_props);
 	kvfree(hfi_dbg);
-
-	hfi_dbg = NULL;
-	hfi_dbg->base_props = NULL;
 }
