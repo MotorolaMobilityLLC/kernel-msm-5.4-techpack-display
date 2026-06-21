@@ -309,6 +309,7 @@ enum msm_mdp_conn_property {
 	CONNECTOR_PROP_WB_ROT_TYPE,
 	CONNECTOR_PROP_WB_ROT_BYTES_PER_CLK,
 	CONNECTOR_PROP_BPP_MODE,
+	CONNECTOR_PROP_SPR_MODE,
 
 	/* LSR connector properties*/
 	CONNECTOR_PROP_OUT_FB_LIST,
@@ -497,6 +498,18 @@ enum msm_display_dsc_mode {
 };
 
 /**
+ * enum msm_display_spr_mode - panel spr chroma format mode
+ * @MSM_DISPLAY_SPR_DISABLED: SPR chroma format disabled (RGB 4:4:4)
+ * @MSM_DISPLAY_SPR_YUV_422: SPR chroma format YUV 4:2:2
+ * @MSM_DISPLAY_SPR_YUV_420: SPR chroma format YUV 4:2:0
+ */
+enum msm_display_spr_mode {
+	MSM_DISPLAY_SPR_DISABLED,
+	MSM_DISPLAY_SPR_YUV_422,
+	MSM_DISPLAY_SPR_YUV_420,
+};
+
+/**
  * struct msm_display_mode - wrapper for drm_display_mode
  * @base: drm_display_mode attached to this msm_mode
  * @private_flags: integer holding private driver mode flags
@@ -513,11 +526,13 @@ struct msm_display_mode {
  * @dsc_enabled: boolean used to indicate if dsc should be enabled
  * @pixel_format_mode: used to indicate pixel format mode
  * @emsync_fps: used to indicate emsync fps
+ * @spr_mode: used to indicate spr mode
  */
 struct msm_sub_mode {
 	enum msm_display_dsc_mode dsc_mode;
 	enum msm_display_pixel_format pixel_format_mode;
 	u32 emsync_fps;
+	enum msm_display_spr_mode spr_mode;
 };
 
 /**
