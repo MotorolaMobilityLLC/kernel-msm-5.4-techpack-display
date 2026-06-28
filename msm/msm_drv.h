@@ -254,6 +254,7 @@ enum msm_mdp_conn_property {
 	CONNECTOR_PROP_DIMMING_BL_LUT,
 	CONNECTOR_PROP_DNSC_BLUR,
 	CONNECTOR_PROP_WB_CSC_CONFIG,
+	CONNECTOR_PROP_WB_DNSC,
 
 	/* reprojection blob properties */
 	CONNECTOR_PROP_REPROJ_SPARSE_GRID,
@@ -502,11 +503,13 @@ enum msm_display_dsc_mode {
  * @MSM_DISPLAY_SPR_DISABLED: SPR chroma format disabled (RGB 4:4:4)
  * @MSM_DISPLAY_SPR_YUV_422: SPR chroma format YUV 4:2:2
  * @MSM_DISPLAY_SPR_YUV_420: SPR chroma format YUV 4:2:0
+ * @MSM_DISPLAY_SPR_MAX: max and invalid SPR chroma foramt
  */
 enum msm_display_spr_mode {
 	MSM_DISPLAY_SPR_DISABLED,
 	MSM_DISPLAY_SPR_YUV_422,
 	MSM_DISPLAY_SPR_YUV_420,
+	MSM_DISPLAY_SPR_MAX,
 };
 
 /**
