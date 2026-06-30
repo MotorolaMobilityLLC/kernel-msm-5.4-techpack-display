@@ -282,13 +282,6 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 
 		display->panel->powered = true;
 
-		rc = dsi_panel_reset(display->panel);
-		if (rc) {
-			DSI_ERR("dsi panel failed to reset, rc=%d\n", rc);
-			mutex_unlock(&display->panel->panel_lock);
-			return rc;
-		}
-
 		/* For continuous splash case - avoid sending custom DCS ON */
 		if (!display->is_cont_splash_enabled) {
 			if (!display->panel->cur_mode || !display->panel->cur_mode->priv_info) {
