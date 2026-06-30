@@ -376,7 +376,6 @@ struct dsi_panel_apl_config {
  */
 struct dsi_panel_rate_switch_tracking {
     u32 last_refresh_rate;          /* Last successfully switched refresh rate */
-    u32 last_actual_refresh_rate;   /* Last successfully switched actual refresh rate */
     ktime_t last_switch_time;       /* Timestamp of last successful switch */
     bool first_switch;              /* Flag for first switch (skip initial check) */
     bool enabled;                   /* Whether interval checking is enabled */

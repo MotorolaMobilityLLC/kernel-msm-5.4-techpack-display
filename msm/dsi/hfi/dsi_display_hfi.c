@@ -16,7 +16,6 @@
 #include "dsi_drm.h"
 #include "dsi_display_hfi.h"
 #include "dsi_display.h"
-#include "dsi_display_mot_ext.h"
 #include "dsi_hfi.h"
 #include "dsi_pwr.h"
 #include "dsi_panel.h"
@@ -229,7 +228,6 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 	struct sde_kms *sde_kms;
 	struct hfi_kms *hfi_kms;
 	struct hfi_client_t *hfi_client;
-	struct dsi_display_mode *mode = NULL;
 	u32 hfi_cmd = HFI_COMMAND_DISPLAY_ENABLE;
 	int rc = 0;
 
@@ -242,7 +240,6 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 		display->panel->panel_initialized = true;
 		return rc;
 	}
-	mode = display->panel->cur_mode;
 
 	sde_kms = sde_connector_get_kms(display->drm_conn);
 	if (!sde_kms)
@@ -253,22 +250,6 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 		return -EINVAL;
 
 	hfi_client = &hfi_kms->hfi_client;
-
-	if (mode && (mode->dsi_mode_flags & DSI_MODE_FLAG_DMS)) {
-		u32 target_actual_rr = dsi_display_mode_actual_rr(&mode->timing);
-		u32 prev_actual_rr = display->panel->rate_switch_track.last_actual_refresh_rate;
-
-		if (target_actual_rr == 1 || prev_actual_rr == 1) {
-			DSI_INFO("[%s] DMS 1Hz transition: target=%u, prev=%u, sending post_switch\n",
-				display->name, target_actual_rr, prev_actual_rr);
-			rc = dsi_panel_post_switch(display->panel);
-			if (rc) {
-				DSI_ERR("[%s] failed to switch DSI panel mode, rc=%d\n",
-					   display->name, rc);
-				goto error;
-			}
-		}
-	}
 
 	rc = dsi_display_hfi_send_cmd_buf(display, hfi_client, hfi_cmd, display->display_type,
 			HFI_PAYLOAD_TYPE_NONE, NULL, 0,
@@ -352,46 +333,8 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 		dsi_display_set_param(display, &dc_param_info);
 	}
 
-	if (mode) {
-		u32 target_actual_rr = dsi_display_mode_actual_rr(&mode->timing);
-		u32 prev_actual_rr = display->panel->rate_switch_track.last_actual_refresh_rate;
-
-		if (mode->dsi_mode_flags & DSI_MODE_FLAG_DMS) {
-			if (target_actual_rr == 1 || prev_actual_rr == 1) {
-				DSI_INFO("[%s] DMS 1Hz transition: target=%u, prev=%u, sending panel_switch\n",
-					display->name, target_actual_rr, prev_actual_rr);
-				rc = dsi_panel_switch(display->panel);
-				if (rc) {
-					DSI_ERR("[%s] failed to switch DSI panel mode, rc=%d\n",
-						   display->name, rc);
-					goto error;
-				}
-			}
-		} else {
-			/* Wakeup / resume scenario: if current actual refresh rate is 1Hz,
-			 * we need to force switch to 1Hz since panel starts at 120Hz default.
-			 */
-			if (target_actual_rr == 1) {
-				DSI_INFO("[%s] Wakeup at 1Hz, forcing post_switch and panel_switch\n",
-					display->name);
-				rc = dsi_panel_post_switch(display->panel);
-				if (rc) {
-					DSI_ERR("[%s] failed to send post_switch on wakeup, rc=%d\n",
-						display->name, rc);
-					goto error;
-				}
-				rc = dsi_panel_switch(display->panel);
-				if (rc) {
-					DSI_ERR("[%s] failed to send panel_switch on wakeup, rc=%d\n",
-						display->name, rc);
-					goto error;
-				}
-			}
-		}
-	}
-
- error:
- 	return rc;
+error:
+	return rc;
 }
 
 int dsi_display_hfi_post_enable(struct dsi_display *display)

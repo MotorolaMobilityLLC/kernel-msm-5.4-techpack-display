@@ -6198,7 +6198,6 @@ static int dsi_panel_parse_rate_switch_config(struct dsi_panel *panel)
         rc = 0;
     }
     track->last_refresh_rate = 0;
-    track->last_actual_refresh_rate = 0;
     track->last_switch_time = 0;
     track->first_switch = true;
 
@@ -6235,7 +6234,6 @@ static void dsi_panel_rate_switch_tracking_deinit(struct dsi_panel_rate_switch_t
 
     /* Reset runtime tracking data */
     track->last_refresh_rate = 0;
-    track->last_actual_refresh_rate = 0;
     track->last_switch_time = 0;
     track->first_switch = true;
 
@@ -9816,14 +9814,10 @@ static void dsi_panel_update_rate_switch_tracking(struct dsi_panel *panel,
         return;
     track = &panel->rate_switch_track;
     track->last_refresh_rate = current_refresh_rate;
-    if (panel->cur_mode)
-        track->last_actual_refresh_rate = dsi_display_mode_actual_rr(&panel->cur_mode->timing);
-    else
-        track->last_actual_refresh_rate = current_refresh_rate;
     track->last_switch_time = ktime_get();
     track->first_switch = false;
-    DSI_DEBUG("[%s] Rate switch tracking updated: new rate = %u Hz, actual = %u Hz\n",
-             panel->name, current_refresh_rate, track->last_actual_refresh_rate);
+    DSI_DEBUG("[%s] Rate switch tracking updated: new rate = %u Hz\n",
+             panel->name, current_refresh_rate);
 }
 
 int dsi_panel_switch(struct dsi_panel *panel)
