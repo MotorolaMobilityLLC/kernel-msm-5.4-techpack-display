@@ -36,7 +36,7 @@ int dsi_display_hfi_panel_enable_supplies(struct dsi_display *display, bool enab
 
 	if (enable) {
 		/* If LP11_INIT is set, panel will be powered up after display enable */
-		if (display->panel->powered || display->panel->lp11_init)
+		if (display->panel->powered)
 			goto error;
 
 		DSI_DEBUG("powering on panel\n");
@@ -45,8 +45,8 @@ int dsi_display_hfi_panel_enable_supplies(struct dsi_display *display, bool enab
 			DSI_ERR("dsi panel failed to enable power supplies\n");
 			goto error;
 		}
-
-		display->panel->powered = true;
+		if(!display->panel->lp11_init)
+			display->panel->powered = true;
 	} else {
 		if (!display->panel->powered || display->poms_pending)
 			goto error;
@@ -271,13 +271,18 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 	if (display->panel->lp11_init && !display->panel->powered) {
 		struct dsi_display_mode_priv_info *priv_info;
 		enum dsi_cmd_set_type cmd_type;
+		struct dsi_panel *panel = display->panel;
 
-		DSI_DEBUG("powering on panel\n");
-		rc = dsi_panel_power_on(display->panel, display->is_cont_splash_enabled);
-		if (rc) {
-			DSI_ERR("dsi panel failed to enable power supplies\n");
-			mutex_unlock(&display->panel->panel_lock);
-			return rc;
+		/* For HFI continuous splash case - avoid panel-reset GPIO */
+		if (is_cont_splash && panel->disp_op == MSM_DISP_OP_HFI) {
+			DSI_DEBUG("[%s] skipping panel reset in hfi path with cont-splash\n", panel->name);
+		} else {
+			rc = dsi_panel_reset(panel);
+			if (rc) {
+				DSI_ERR("[%s] failed to reset panel, rc=%d\n", panel->name, rc);
+				mutex_unlock(&display->panel->panel_lock);
+				return rc;
+			}
 		}
 
 		display->panel->powered = true;

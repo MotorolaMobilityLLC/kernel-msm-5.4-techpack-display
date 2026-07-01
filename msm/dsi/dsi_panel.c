@@ -442,7 +442,7 @@ static int dsi_panel_trigger_esd_attack(struct dsi_panel *panel)
 	return dsi_panel_trigger_esd_attack_sub(reset_gpio);
 }
 
-static int dsi_panel_reset(struct dsi_panel *panel)
+int dsi_panel_reset(struct dsi_panel *panel)
 {
 	int rc = 0;
 	struct dsi_panel_reset_config *r_config = &panel->reset_config;
@@ -655,8 +655,6 @@ int dsi_panel_power_on(struct dsi_panel *panel, bool is_cont_splash)
 			}
 		}
 	}
-
-	mdelay(5);
 	if (gpio_is_valid(panel->reset_config.vci_en_gpio))
 		gpio_set_value(panel->reset_config.vci_en_gpio, 1);
 
@@ -667,6 +665,9 @@ int dsi_panel_power_on(struct dsi_panel *panel, bool is_cont_splash)
 		DSI_ERR("[%s] failed to set pinctrl, rc=%d\n", panel->name, rc);
 		goto error_disable_vregs;
 	}
+	if (panel->lp11_init)
+		goto  exit;
+	pr_info("[drm] dsi_panel_reset\n");
 
 	/* For HFI continuous splash case - avoid panel-reset GPIO */
 	if (is_cont_splash && panel->disp_op == MSM_DISP_OP_HFI) {
