@@ -5372,6 +5372,11 @@ struct drm_connector *sde_connector_init(struct drm_device *dev,
 	if (rc)
 		return ERR_PTR(rc);
 
+	if (display_info.is_te_using_watchdog_timer ||
+	    (display_info.panel_name[0] && strstr(display_info.panel_name, "sim"))) {
+		sde_dbg_set_sim_panel(true);
+	}
+
 	if (sde_encoder_is_loopback_display(encoder))
 		c_conn->is_lb_conn = true;
 

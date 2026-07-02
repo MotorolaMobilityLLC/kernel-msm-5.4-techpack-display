@@ -718,6 +718,7 @@ void sde_dbg_init_dbg_buses(u32 hw_rev);
  * Returns:		0 or -ERROR
  */
 int sde_dbg_init(struct device *dev);
+void sde_dbg_set_sim_panel(bool is_sim);
 
 /**
  * sde_dbg_setup - setup global sde debug

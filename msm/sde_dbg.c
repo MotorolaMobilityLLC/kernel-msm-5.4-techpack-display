@@ -17,11 +17,13 @@
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
 #include <linux/devcoredump.h>
+#include <drm/drm_connector.h>
 
 #include "sde_dbg.h"
 #include "sde/sde_hw_catalog.h"
 #include "sde/sde_kms.h"
 #include "sde/sde_hw_util.h"
+#include "sde/sde_connector.h"
 #include "hfi_dbg.h"
 
 #define DEFAULT_PANIC		1
@@ -1442,6 +1444,16 @@ void sde_dbg_update_dump_mode(bool enable_coredump)
 }
 #endif /* CONFIG_DEV_COREDUMP */
 
+static bool sde_dbg_is_sim_panel;
+
+void sde_dbg_set_sim_panel(bool is_sim)
+{
+	sde_dbg_is_sim_panel = is_sim;
+	if (is_sim) {
+		pr_info("sde_dbg: Simulated panel detected, disabling coredump globally\n");
+	}
+}
+
 /**
  * _sde_dump_work - deferred dump work function
  * @work: work structure
@@ -1453,9 +1465,13 @@ static void _sde_dump_work(struct work_struct *work)
 
 #ifdef CONFIG_DEV_COREDUMP
 	if (sde_dbg_base.dump_option & SDE_DBG_DUMP_IN_COREDUMP) {
-		dev_coredumpm(sde_dbg_base.dev, THIS_MODULE, &sde_dbg_base, 0, GFP_KERNEL,
-				sde_devcoredump_read, sde_devcoredump_free);
-		sde_dbg_base.coredump_pending = true;
+		if (!sde_dbg_is_sim_panel) {
+			dev_coredumpm(sde_dbg_base.dev, THIS_MODULE, &sde_dbg_base, 0, GFP_KERNEL,
+					sde_devcoredump_read, sde_devcoredump_free);
+			sde_dbg_base.coredump_pending = true;
+		} else {
+			pr_info("No real panel connected (simulated panel), skipping devcoredump generation\n");
+		}
 	}
 #endif
 }
@@ -1508,9 +1524,13 @@ void sde_dbg_dump(enum sde_dbg_dump_context dump_mode, const char *name, u64 dum
 
 #ifdef CONFIG_DEV_COREDUMP
 		if (sde_dbg_base.dump_option & SDE_DBG_DUMP_IN_COREDUMP) {
-			dev_coredumpm(sde_dbg_base.dev, THIS_MODULE, &sde_dbg_base, 0, GFP_KERNEL,
-					sde_devcoredump_read, sde_devcoredump_free);
-			sde_dbg_base.coredump_pending = true;
+			if (!sde_dbg_is_sim_panel) {
+				dev_coredumpm(sde_dbg_base.dev, THIS_MODULE, &sde_dbg_base, 0, GFP_KERNEL,
+						sde_devcoredump_read, sde_devcoredump_free);
+				sde_dbg_base.coredump_pending = true;
+			} else {
+				pr_info("No real panel connected (simulated panel), skipping devcoredump generation\n");
+			}
 		}
 #endif
 	}
