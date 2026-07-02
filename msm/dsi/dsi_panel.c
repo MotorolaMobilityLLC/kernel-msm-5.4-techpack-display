@@ -1566,6 +1566,10 @@ int dsi_panel_set_param(struct dsi_panel *panel,
 
 	if (panel->panel_trueaod_state) {
 		DSI_INFO("panel in Aod, skip\n");
+		if (param_info->param_idx == PARAM_DC_ID) {
+			panel->dc_state = param_info->value;
+			pr_info("%s: in AOD, recorded dc_state=%d\n", __func__, panel->dc_state);
+		}
 		return 0;
 	}
 
@@ -6665,7 +6669,7 @@ int dsi_panel_switch_cmd_mode_out(struct dsi_panel *panel)
 	DSI_INFO("%s: enter\n", __func__);
 	mutex_lock(&panel->panel_lock);
 
-	panel->panel_trueaod_state = false;
+	panel->panel_trueaod_state = true;
 
 	if(panel->aod_config.bl_vid_update)
 		dsi_panel_aod_backlight_update(panel, DSI_CMD_SET_CMD_SWITCH_OUT);
@@ -6727,6 +6731,16 @@ int dsi_panel_switch_video_mode_in(struct dsi_panel *panel)
 
 	panel->panel_trueaod_state = false;
 	mutex_unlock(&panel->panel_lock);
+
+	if (panel->dc_state == DC_ON_STATE || panel->dc_state == DC_OFF_STATE) {
+		DSI_INFO("%s: restoring DC state after AOD, dc_state=%d\n",
+			__func__, panel->dc_state);
+		panel->curDCModeParaInfo.value = panel->dc_state;
+		rc = dsi_panel_send_param_cmd(panel, &panel->curDCModeParaInfo);
+		if (rc)
+			DSI_ERR("[%s] failed to restore DC state, rc=%d\n", panel->name, rc);
+	}
+
 	return rc;
 }
 
