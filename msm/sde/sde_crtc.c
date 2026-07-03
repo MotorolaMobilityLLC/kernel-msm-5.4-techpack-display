@@ -1106,7 +1106,7 @@ static void sde_crtc_destroy(struct drm_crtc *crtc)
 
 	drm_crtc_cleanup(crtc);
 	mutex_destroy(&sde_crtc->crtc_lock);
-	kvfree(sde_crtc);
+	kfree(sde_crtc);
 }
 
 static struct sde_connector_state *_sde_crtc_get_sde_connector_state(struct drm_crtc *crtc,
@@ -6683,17 +6683,6 @@ static void sde_crtc_handle_power_event(u32 event_type, void *arg)
 		sde_cp_crtc_suspend(crtc);
 		power_on = 0;
 		sde_crtc_event_notify(crtc, DRM_EVENT_SDE_POWER, &power_on, sizeof(u32));
-		/*
-		 * Deregister only after FW signals power-off to avoid a race
-		 * where sde_crtc_disable nulls crtc_power_event_cb while
-		 * hfi_encoder_power_event_callback is still mid-flight.
-		 */
-		if (IS_DISP_OP_HFI(disp_op) && !crtc->state->active) {
-			drm_for_each_encoder_mask(encoder, crtc->dev,
-					crtc->state->encoder_mask)
-				sde_encoder_register_display_power_event_callback(
-						encoder, NULL, NULL);
-		}
 		break;
 	case SDE_POWER_EVENT_MMRM_CALLBACK:
 		sde_crtc_mmrm_cb_notification(crtc);
@@ -6864,8 +6853,10 @@ static void sde_crtc_disable(struct drm_crtc *crtc)
 	drm_for_each_encoder_mask(encoder, crtc->dev, encoder_mask) {
 		sde_encoder_register_frame_event_callback(encoder, NULL, NULL);
 
-		if (IS_DISP_OP_HFI(priv->disp_op))
+		if (IS_DISP_OP_HFI(priv->disp_op)) {
+			sde_encoder_register_display_power_event_callback(encoder, NULL, NULL);
 			sde_encoder_register_panel_dead_event_callback(encoder, false);
+		}
 
 		cstate->rsc_client = NULL;
 		cstate->rsc_update = false;
@@ -10119,7 +10110,7 @@ struct drm_crtc *sde_crtc_init(struct drm_device *dev, struct drm_plane *plane)
 	priv = dev->dev_private;
 	kms = to_sde_kms(priv->kms);
 
-	sde_crtc = kvzalloc(sizeof(*sde_crtc), GFP_KERNEL);
+	sde_crtc = kzalloc(sizeof(*sde_crtc), GFP_KERNEL);
 	if (!sde_crtc)
 		return ERR_PTR(-ENOMEM);
 
@@ -10129,7 +10120,7 @@ struct drm_crtc *sde_crtc_init(struct drm_device *dev, struct drm_plane *plane)
 	if (IS_DISP_OP_HFI(priv->disp_op)) {
 		rc = hfi_crtc_init(sde_crtc);
 		if (rc) {
-			kvfree(sde_crtc);
+			kfree(sde_crtc);
 			return ERR_PTR(rc);
 		}
 	}
@@ -10192,7 +10183,7 @@ struct drm_crtc *sde_crtc_init(struct drm_device *dev, struct drm_plane *plane)
 	if (rc) {
 		drm_crtc_cleanup(crtc);
 		kfree(sde_crtc->hfi_crtc);
-		kvfree(sde_crtc);
+		kfree(sde_crtc);
 		return ERR_PTR(rc);
 	}
 
@@ -10203,7 +10194,7 @@ struct drm_crtc *sde_crtc_init(struct drm_device *dev, struct drm_plane *plane)
 		rc = PTR_ERR(sde_crtc->output_fence);
 		SDE_ERROR("failed to init fence, %d\n", rc);
 		drm_crtc_cleanup(crtc);
-		kvfree(sde_crtc);
+		kfree(sde_crtc);
 		return ERR_PTR(rc);
 	}
 
