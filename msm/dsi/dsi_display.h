@@ -13,6 +13,7 @@
 #include <linux/of_device.h>
 #include <linux/firmware.h>
 #include <linux/ktime.h>
+#include <linux/thermal.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_bridge.h>
 
@@ -394,6 +395,21 @@ struct dsi_display {
 	bool sysfs_add_done;
 	u8 cellid[MAX_PANEL_CELLID];
 	bool read_cellid;
+
+	/* Temperature compensation */
+	bool temp_comp_enabled;
+	int *temp_bins;
+	u32 temp_bins_count;
+	u8 *temp_comp_cmds; /* Store as flat array [bins_count] */
+	u8 *temp_comp_command; /* Template command */
+	u32 temp_comp_command_len;
+	int cur_temp_bin;
+	int last_sent_temp_bin;
+	struct thermal_zone_device *tz_dev;
+	struct mutex temp_comp_lock;
+	struct delayed_work temp_comp_work;
+	bool temp_comp_work_running;
+	char temp_comp_tz_name[32];
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);

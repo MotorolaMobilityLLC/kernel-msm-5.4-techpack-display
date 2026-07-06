@@ -16,6 +16,7 @@
 #include "dsi_drm.h"
 #include "dsi_display_hfi.h"
 #include "dsi_display.h"
+#include "dsi_display_temp_comp.h"
 #include "dsi_hfi.h"
 #include "dsi_pwr.h"
 #include "dsi_panel.h"
@@ -331,6 +332,11 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 		dsi_display_set_param(display, &dc_param_info);
 	}
 
+	if (!rc) {
+		dsi_display_temp_comp_active_update(display);
+		dsi_display_temp_comp_start_polling(display);
+	}
+
 error:
 	return rc;
 }
@@ -421,6 +427,8 @@ int dsi_display_hfi_disable(struct dsi_display *display)
 		display->panel->panel_initialized = false;
 		return rc;
 	}
+
+	dsi_display_temp_comp_stop_polling(display);
 
 	sde_kms = sde_connector_get_kms(display->drm_conn);
 	if (!sde_kms)

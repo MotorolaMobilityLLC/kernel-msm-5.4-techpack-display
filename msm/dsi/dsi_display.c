@@ -31,6 +31,7 @@
 #include "dsi_hfi.h"
 #include "hfi_kms.h"
 #include "dsi_display_mot_ext.h"
+#include "dsi_display_temp_comp.h"
 #include <linux/pinctrl/qcom-pinctrl.h>
 
 #define to_dsi_display(x) container_of(x, struct dsi_display, host)
@@ -293,6 +294,18 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		lasttimejiffies = nowtimejiffies;
 	}
 	lastTrend = curTrend;
+
+	if (dsi_display->temp_comp_enabled && bl_lvl == 0) {
+		mutex_lock(&dsi_display->temp_comp_lock);
+		dsi_display->last_sent_temp_bin = -1;
+		mutex_unlock(&dsi_display->temp_comp_lock);
+	}
+
+	if (panel->bl_config.bl_level == 0 && bl_lvl > 0) {
+		DSI_INFO("MOT_TEMP_COMP: [%s] trigger update on screen on (bl 0->%u)\n",
+				dsi_display->name, bl_lvl);
+		dsi_display_temp_comp_active_update_locked(dsi_display);
+	}
 
 	panel->bl_config.bl_level = bl_lvl;
 
@@ -2065,10 +2078,12 @@ int dsi_display_set_power(struct drm_connector *connector,
 				DSI_WARN("Failed to remove load of lp2 state\n");
 		}
 
+		dsi_display_temp_comp_stop_polling(display);
 		rc = dsi_panel_set_lp1(display->panel);
 		break;
 	case SDE_MODE_DPMS_LP2:
 		DSI_INFO("Enter display power LP2 mode\n");
+		dsi_display_temp_comp_stop_polling(display);
 		rc = dsi_panel_set_lp2(display->panel);
 		if (dsi_display_set_lp2_load(display, true))
 			DSI_WARN("Failed to set load for lp2 state\n");
@@ -2085,9 +2100,15 @@ int dsi_display_set_power(struct drm_connector *connector,
 			(display->panel->power_mode == SDE_MODE_DPMS_LP2))
 			rc = dsi_panel_set_nolp(display->panel);
 
+		if (!rc) {
+			display->panel->power_mode = SDE_MODE_DPMS_ON;
+			dsi_display_temp_comp_active_update(display);
+			dsi_display_temp_comp_start_polling(display);
+		}
 		break;
 	case SDE_MODE_DPMS_OFF:
 	default:
+		dsi_display_temp_comp_stop_polling(display);
 		return rc;
 	}
 
@@ -7656,6 +7677,9 @@ static int dsi_display_init(struct dsi_display *display)
 	}
 
 	DSI_DEBUG("component add success: %s\n", display->name);
+
+	dsi_display_temp_comp_init(display);
+
 	return rc;
 
 comp_add_fail:
@@ -8202,6 +8226,8 @@ int dsi_display_dev_remove(struct platform_device *pdev)
 
 	/* decrement ref count */
 	of_node_put(display->panel_node);
+
+	dsi_display_temp_comp_deinit(display);
 
 	if (display->post_cmd_tx_workq) {
 		flush_workqueue(display->post_cmd_tx_workq);
@@ -10402,6 +10428,10 @@ int dsi_display_set_mode(struct dsi_display *display,
 		}
 	}
 	memcpy(display->panel->cur_mode, &adj_mode, sizeof(adj_mode));
+
+	/* Trigger temperature compensation update AFTER cur_mode has new data */
+	DSI_INFO("MOT_TEMP_COMP: [%s] trigger update\n", display->name);
+	dsi_display_temp_comp_update(display);
 error:
 	mutex_unlock(&display->display_lock);
 	return rc;
@@ -11639,6 +11669,10 @@ int dsi_display_enable(struct dsi_display *display)
 		}
 
 		dsi_display_enable_status(display, true);
+
+		DSI_INFO("MOT_TEMP_COMP: [%s] trigger update\n", display->name);
+		dsi_display_temp_comp_update(display);
+		dsi_display_temp_comp_start_polling(display);
 	}
 	dsi_display_panel_id_notification(display);
 	/* Block sending pps command if modeset is due to fps difference */
@@ -11833,6 +11867,8 @@ int dsi_display_disable(struct dsi_display *display)
 	DSI_INFO("%s(%s)+\n", __func__, display->drm_conn->name);
 	SDE_EVT32(SDE_EVTLOG_FUNC_ENTRY, display->is_master);
 	mutex_lock(&display->display_lock);
+
+	dsi_display_temp_comp_stop_polling(display);
 
 	display->panel->panel_send_cmd = false;
 	/* cancel delayed work */

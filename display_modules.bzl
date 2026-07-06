@@ -223,6 +223,7 @@ module_entry(
             "msm/dsi/dsi_clk_manager.c",
             "msm/dsi/dsi_display_test.c",
             "msm/dsi/dsi_display_mot_ext.c",
+            "msm/dsi/dsi_display_temp_comp.c",
         ],
         "CONFIG_DSI_PARSER": [
             "msm/dsi/dsi_parser.c",
