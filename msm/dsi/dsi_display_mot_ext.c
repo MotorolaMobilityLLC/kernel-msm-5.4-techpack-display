@@ -1599,7 +1599,7 @@ int dsi_display_ext_init(struct dsi_display *display)
 	return rc;
 }
 
-int mot_nt37705A_display_write_cellid(struct dsi_display *display){
+static int mot_nt37705A_display_write_cellid(struct dsi_display *display){
 	int rc = 0;
 	//u8 Page0[] = {0x55,0xAA,0x52,0x08,0x08};
 	u8 Page0[] = {0x55,0xAA,0x52,0x08,0x03};
@@ -1626,7 +1626,7 @@ int mot_nt37705A_display_write_cellid(struct dsi_display *display){
 	return rc;
 }
 
-int mot_nt37705A_display_read_cellid(struct dsi_display_ctrl *ctrl,
+static int mot_nt37705A_display_read_cellid(struct dsi_display_ctrl *ctrl,
 		struct dsi_display *display)
 {
 	int rc = 0;
@@ -1706,7 +1706,7 @@ error:
 	return 0;
 }
 
-void dsi_display_read_cellid(struct dsi_display_ctrl *ctrl,
+static void dsi_display_read_cellid(struct dsi_display_ctrl *ctrl,
 		struct dsi_display *display)
 {
 	if(display->panel->bl_config.bl_level > 0 && display->panel->mot_nt37705A_read_cellid){

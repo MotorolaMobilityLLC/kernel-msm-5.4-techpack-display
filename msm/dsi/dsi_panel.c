@@ -10524,7 +10524,7 @@ end:
 	return;
 }
 
-void dsi_panel_parse_pcd_status(struct dsi_panel *panel) {
+static void dsi_panel_parse_pcd_status(struct dsi_panel *panel) {
 
 	if (!panel) {
 		pr_info("%s: panel NULL, return\n", __func__);

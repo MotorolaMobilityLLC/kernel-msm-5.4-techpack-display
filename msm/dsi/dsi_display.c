@@ -1800,7 +1800,7 @@ exit:
 	return rc;
 }
 
-int dsi_display_read_elvss_volt(void *display)
+static int dsi_display_read_elvss_volt(void *display)
 {
 	struct dsi_display *dsi_display = display;
 	struct dsi_panel *panel;

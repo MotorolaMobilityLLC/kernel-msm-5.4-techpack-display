@@ -1224,4 +1224,6 @@ int dsi_display_get_phandle_index(
 		struct dsi_display *display,
 		const char *propname, int count, int index);
 
+bool dsi_display_is_panel_enable(int panel_index, int *probe_status);
+
 #endif /* _DSI_DISPLAY_H_ */
