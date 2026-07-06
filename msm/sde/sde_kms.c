@@ -91,7 +91,7 @@
 #define MEM_PROTECT_SD_CTRL_SWITCH 0x18
 #define MDP_DEVICE_ID            0x1A
 #define MDP_MASTER_CORE          0
-#define REGION_NAME_MAX          32
+#define DEMURA_REGION_NAME_MAX      32
 
 EXPORT_TRACEPOINT_SYMBOL(tracing_mark_write);
 
@@ -963,14 +963,6 @@ static int _sde_kms_map_all_splash_regions(struct sde_kms *sde_kms)
 			if (ret)
 				return ret;
 		}
-
-		/* Lut dma */
-		region = sde_kms->splash_data.splash_display[i].lut_dma;
-		if (region) {
-			ret = _sde_kms_splash_mem_get(sde_kms, region);
-			if (ret)
-				return ret;
-		}
 	}
 
 	return ret;
@@ -1511,9 +1503,6 @@ static void _sde_kms_free_splash_display_data(struct sde_kms *sde_kms,
 		if (splash_display->demura)
 			_sde_kms_splash_mem_put(sde_kms,
 					splash_display->demura);
-		if (splash_display->lut_dma)
-			_sde_kms_splash_mem_put(sde_kms,
-					splash_display->lut_dma);
 	}
 	sde_kms->splash_data.num_splash_displays--;
 	SDE_DEBUG("cont_splash handoff done, remaining:%d\n",
@@ -3975,7 +3964,7 @@ static int _sde_kms_validate_vm_request(struct drm_atomic_state *state, struct s
 	}
 
 	for_each_new_connector_in_state(state, connector, new_connstate, i) {
-		int conn_mask = active_cstate->connector_mask;
+		int conn_mask = active_cstate ? active_cstate->connector_mask : 0;
 
 		if (drm_connector_mask(connector) & conn_mask) {
 			sde_conn = to_sde_connector(connector);
@@ -6210,7 +6199,8 @@ static void sde_kms_init_hw_fences(struct sde_kms *sde_kms)
 	if (!sde_kms || !sde_kms->hw_mdp)
 		return;
 
-	if (sde_kms->hw_mdp->ops.setup_hw_fences[sde_kms->hw_mdp->hw.disp_op])
+	if (sde_kms->hw_mdp->hw.disp_op < MSM_DISP_OP_MAX &&
+			sde_kms->hw_mdp->ops.setup_hw_fences[sde_kms->hw_mdp->hw.disp_op])
 		sde_kms->hw_mdp->ops.setup_hw_fences[sde_kms->hw_mdp->hw.disp_op](
 			sde_kms->hw_mdp, sde_kms->catalog->ipcc_protocol_id,
 			sde_kms->dpu_ipcc_addr);
@@ -6231,7 +6221,8 @@ static void sde_kms_init_shared_hw(struct sde_kms *sde_kms)
 	if (!sde_kms || !sde_kms->hw_mdp || !sde_kms->catalog)
 		return;
 
-	if (sde_kms->hw_mdp->ops.reset_ubwc[sde_kms->hw_mdp->hw.disp_op])
+	if (sde_kms->hw_mdp->hw.disp_op < MSM_DISP_OP_MAX &&
+			sde_kms->hw_mdp->ops.reset_ubwc[sde_kms->hw_mdp->hw.disp_op])
 		sde_kms->hw_mdp->ops.reset_ubwc[sde_kms->hw_mdp->hw.disp_op](
 			sde_kms->hw_mdp, sde_kms->catalog);
 }
@@ -6412,7 +6403,7 @@ static int _sde_kms_get_demura_plane_data(struct sde_splash_data *data)
 	int count = 0;
 	struct device_node *parent, *node;
 	struct resource r;
-	char node_name[REGION_NAME_MAX];
+	char node_name[DEMURA_REGION_NAME_MAX];
 	struct sde_splash_mem *mem;
 	struct sde_splash_display *splash_display;
 
@@ -6427,9 +6418,9 @@ static int _sde_kms_get_demura_plane_data(struct sde_splash_data *data)
 	 */
 	parent = of_find_node_by_path("/reserved-memory");
 
-	for (i = 0; i < data->num_splash_displays; i++) {
+	for (i = 0; i < data->num_splash_displays && i < MAX_DSI_DISPLAYS; i++) {
 		splash_display = &data->splash_display[i];
-		snprintf(&node_name[0], REGION_NAME_MAX,
+		snprintf(&node_name[0], DEMURA_REGION_NAME_MAX,
 				"demura_region_%d", i);
 
 		splash_display->demura = NULL;
@@ -6440,7 +6431,6 @@ static int _sde_kms_get_demura_plane_data(struct sde_splash_data *data)
 			continue;
 		} else if (of_address_to_resource(node, 0, &r)) {
 			SDE_ERROR("invalid data for:%s\n", node_name);
-			of_node_put(node);
 			ret = -EINVAL;
 			break;
 		}
@@ -6458,14 +6448,12 @@ static int _sde_kms_get_demura_plane_data(struct sde_splash_data *data)
 		if (!mem->splash_buf_base && !mem->splash_buf_size) {
 			SDE_DEBUG("dummy splash mem for disp %d. Skipping\n",
 					(i+1));
-			of_node_put(node);
 			continue;
 
 		} else if (!mem->splash_buf_base || !mem->splash_buf_size) {
 			SDE_ERROR("mem for disp %d invalid: add:%lx size:%u\n",
 					(i+1), mem->splash_buf_base,
 					mem->splash_buf_size);
-			of_node_put(node);
 			continue;
 		}
 
@@ -6476,89 +6464,11 @@ static int _sde_kms_get_demura_plane_data(struct sde_splash_data *data)
 		SDE_DEBUG("demura mem for disp:%d add:%lx size:%u\n", (i + 1),
 				mem->splash_buf_base,
 				mem->splash_buf_size);
-		of_node_put(node);
 	}
 
 	if (!ret && !count)
 		SDE_DEBUG("no demura regions for cont. splash found!\n");
 
-	of_node_put(parent);
-	return ret;
-}
-
-static int _sde_kms_get_lut_dma_data(struct sde_splash_data *data)
-{
-	int i = 0;
-	int ret = 0;
-	int count = 0;
-	struct device_node *parent, *node;
-	struct resource r;
-	char node_name[REGION_NAME_MAX];
-	struct sde_splash_mem *mem;
-	struct sde_splash_display *splash_display;
-
-	if (!data->num_splash_displays) {
-		SDE_DEBUG("no splash displays. skipping\n");
-		return 0;
-	}
-
-	parent = of_find_node_by_path("/reserved-memory");
-
-	for (i = 0; i < data->num_splash_displays; i++) {
-		splash_display = &data->splash_display[i];
-		snprintf(&node_name[0], REGION_NAME_MAX,
-				"lut_dma_region_%d", i);
-
-		splash_display->lut_dma = NULL;
-		node = of_find_node_by_name(parent, node_name);
-		if (!node) {
-			SDE_DEBUG("no LUT DMA node %s! disp count: %d\n",
-					node_name, data->num_splash_displays);
-			continue;
-		} else if (of_address_to_resource(node, 0, &r)) {
-			SDE_ERROR("invalid data for:%s\n", node_name);
-			of_node_put(node);
-			ret = -EINVAL;
-			break;
-		}
-
-		mem = &data->lut_dma_mem[i];
-		mem->splash_buf_base = (unsigned long)r.start;
-
-		// Start and end are both 0, size is expected to be 0, dummy splash mem.
-		if (!r.start && !r.end)
-			mem->splash_buf_size = 0;
-		else
-			mem->splash_buf_size = (r.end - r.start) + 1;
-
-		if (!mem->splash_buf_base && !mem->splash_buf_size) {
-			SDE_DEBUG("dummy splash mem for disp %d. Skipping\n",
-					(i+1));
-			of_node_put(node);
-			continue;
-
-		} else if (!mem->splash_buf_base || !mem->splash_buf_size) {
-			SDE_ERROR("mem for disp %d invalid: add:%lx size:%u\n",
-					(i+1), mem->splash_buf_base,
-					mem->splash_buf_size);
-			of_node_put(node);
-			continue;
-		}
-
-		mem->ref_cnt = 0;
-		splash_display->lut_dma = mem;
-		count++;
-
-		SDE_DEBUG("lut_dma mem for disp:%d add:%lx size:%u\n", (i + 1),
-				mem->splash_buf_base,
-				mem->splash_buf_size);
-		of_node_put(node);
-	}
-
-	if (!ret && !count)
-		SDE_DEBUG("no lut_dma regions for cont. splash found!\n");
-
-	of_node_put(parent);
 	return ret;
 }
 
@@ -6614,7 +6524,7 @@ static int _sde_kms_get_splash_data(struct drm_device *dev, struct sde_splash_da
 		pr_info(":%d displays share same splash buf\n", num_displays);
 	}
 
-	for (i = 0; i < num_displays; i++) {
+	for (i = 0; i < num_displays && i < MAX_DSI_DISPLAYS; i++) {
 		splash_display = &data->splash_display[i];
 		if (!i || !share_splash_mem) {
 			if (of_address_to_resource(node, i, &r)) {
@@ -6654,15 +6564,6 @@ static int _sde_kms_get_splash_data(struct drm_device *dev, struct sde_splash_da
 
 	data->type = SDE_SPLASH_HANDOFF;
 	ret = _sde_kms_get_demura_plane_data(data);
-	if (ret) {
-		SDE_ERROR("failed to get demura regions for cont.splash %d\n", ret);
-		return ret;
-	}
-
-	ret = _sde_kms_get_lut_dma_data(data);
-	if (ret)
-		SDE_ERROR("failed to get lut dma regions for cont.splash %d\n", ret);
-
 	return ret;
 }
 
@@ -6862,7 +6763,7 @@ static int _sde_kms_hw_init_blocks(struct sde_kms *sde_kms,
 	struct msm_drm_private *priv)
 {
 	int i, rc = -EINVAL;
-	struct sde_qultivate_config_v1 *config_v1 = NULL;
+	struct sde_qultivate_config *qultiv_cfg = NULL;
 
 	sde_kms->catalog = sde_hw_catalog_init(dev);
 	if (IS_ERR_OR_NULL(sde_kms->catalog)) {
@@ -6997,12 +6898,10 @@ static int _sde_kms_hw_init_blocks(struct sde_kms *sde_kms,
 		goto drm_obj_init_err;
 	}
 
-	if (sde_kms->catalog->qultivate_rev == SDE_QULTIVATE_SW_REV1 &&
-			sde_kms->catalog->qultivate_cfg) {
-		config_v1 = sde_kms->catalog->qultivate_cfg;
-		priv->phandle.gdsc2_blocked = config_v1->enabled &&
-			config_v1->gdsc2_blocked;
-	}
+	qultiv_cfg = sde_kms->catalog->qultivate_cfg;
+	if (qultiv_cfg)
+		priv->phandle.gdsc2_blocked = qultiv_cfg->enabled &&
+			qultiv_cfg->gdsc2_blocked;
 
 	return 0;
 
@@ -7192,6 +7091,32 @@ error:
 	_sde_kms_hw_destroy(sde_kms, platformdev);
 end:
 	return rc;
+}
+
+void sde_kms_populate_wb_dnsc_caps(struct sde_kms *sde_kms,
+		struct sde_wb_device *wb_dev)
+{
+	struct hfi_catalog_base *hfi_catalog;
+
+	if (!sde_kms || !wb_dev)
+		return;
+
+	if (!sde_kms->hfi_kms || !sde_kms->hfi_kms->catalog)
+		return;
+
+	hfi_catalog = sde_kms->hfi_kms->catalog;
+
+	if (!hfi_catalog->wb_dnsc_range)
+		return;
+
+	if (wb_dev->index >= MAX_BLOCKS ||
+			!hfi_catalog->wb_dnsc_indices[wb_dev->index])
+		return;
+
+	wb_dev->wb_dnsc_supported = true;
+	wb_dev->wb_dnsc_min_ratio = (hfi_catalog->wb_dnsc_range >> 16) & 0xFFFF;
+	wb_dev->wb_dnsc_max_ratio = hfi_catalog->wb_dnsc_range & 0xFFFF;
+	wb_dev->wb_dnsc_integer_only = !!hfi_catalog->wb_dnsc_integer_only;
 }
 
 struct msm_kms *sde_kms_init(struct drm_device *dev)
