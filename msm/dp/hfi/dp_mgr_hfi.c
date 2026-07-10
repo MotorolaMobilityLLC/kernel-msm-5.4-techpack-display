@@ -915,6 +915,8 @@ static int _hpd_configure(struct dp_mgr_hfi_priv *hfi_priv, bool skip_hpd)
 		goto end;
 	}
 
+	/* mutex protected at caller */
+
 	_aux_switch_enable(hfi_priv, true);
 
 	if (hfi_priv->tui_active) {
@@ -976,13 +978,20 @@ end:
 int dp_mgr_hfi_hpd_configure_cb(void *data)
 {
 	struct dp_mgr_hfi_priv *hfi_priv = data;
+	int rc;
 
 	if (!hfi_priv) {
 		DP_ERR("Invalid hfi_priv data\n");
 		return -EINVAL;
 	}
 
-	return _hpd_configure(hfi_priv, false);
+	mutex_lock(&hfi_priv->hpd_mutex);
+
+	rc = _hpd_configure(hfi_priv, false);
+
+	mutex_unlock(&hfi_priv->hpd_mutex);
+
+	return rc;
 }
 
 int dp_mgr_hfi_hpd_disconnect_cb(void *data)
@@ -1016,6 +1025,8 @@ int dp_mgr_hfi_hpd_disconnect_cb(void *data)
 		goto end;
 	}
 
+	mutex_lock(&hfi_priv->hpd_mutex);
+
 	hfi_priv->connected = false;
 
 	_aux_switch_enable(hfi_priv, false);
@@ -1026,6 +1037,8 @@ int dp_mgr_hfi_hpd_disconnect_cb(void *data)
 	_hfi_update_config(hfi_priv, &config);
 	_hfi_send_hot_plug(hfi_priv, &config);
 	DP_INFO("disconnected\n");
+
+	mutex_unlock(&hfi_priv->hpd_mutex);
 
 end:
 	return rc;
@@ -1069,15 +1082,6 @@ static int dp_mgr_hfi_hpd_cleanup(struct dp_mgr_hfi_priv *hfi_priv, u32 stream_i
 	if (hfi_priv->active_streams)
 		goto end;
 
-	/*
-	 * Reset the counter to 0 on full teardown. During a compliance test
-	 * session prepare() is called once per video enable, so the counter
-	 * can reach 2 for a single SST connection. Without this reset the
-	 * counter stays non-zero after a single cleanup call, keeping
-	 * configured=true and causing the next plug to skip re-configuration.
-	 */
-	hfi_priv->active_streams = 0;
-
 	dp_mgr_hfi_clk_enable(hfi_priv, false);
 
 	_hfi_power_deinit(hfi_priv);
@@ -1103,7 +1107,7 @@ static int dp_mgr_hfi_hpd_attention_cb(void *data)
 		return -EINVAL;
 	}
 
-	/* Ignore attention calls while a synthetic replug is in progress */
+	/* Ignore attention calls during soft replug */
 	if (hfi_priv->soft_unplug)
 		return 0;
 
@@ -1112,15 +1116,21 @@ static int dp_mgr_hfi_hpd_attention_cb(void *data)
 
 	DP_DEBUG("hpd status from %d to %d irq %d\n", hfi_priv->connected, hpd_state, hpd_irq);
 
+	mutex_lock(&hfi_priv->hpd_mutex);
+
 	/* check if there was any change in state */
-	if ((hpd_state == hfi_priv->connected) && !hpd_irq)
+	if ((hpd_state == hfi_priv->connected) && !hpd_irq) {
+		mutex_unlock(&hfi_priv->hpd_mutex);
 		return 0;
+	}
 
 	if (hpd_state && !hfi_priv->configured) {
 		/* skip hpd here as it will be sent below */
 		rc = _hpd_configure(hfi_priv, true);
-		if (rc)
+		if (rc) {
+			mutex_unlock(&hfi_priv->hpd_mutex);
 			return rc;
+		}
 	} else if (!hfi_priv->connected && hpd_state) {
 		_aux_switch_enable(hfi_priv, true);
 	}
@@ -1128,12 +1138,15 @@ static int dp_mgr_hfi_hpd_attention_cb(void *data)
 	/* allow HPD LOW when TUI is active, ignore all other attention messages */
 	if (hpd_state && hfi_priv->tui_active) {
 		DP_INFO("TUI is active\n");
+		mutex_unlock(&hfi_priv->hpd_mutex);
 		return 0;
 	}
 
 	_hfi_update_config(hfi_priv, &config);
 	hfi_priv->connected = hpd_state;
 	rc = _hfi_send_hot_plug(hfi_priv, &config);
+
+	mutex_unlock(&hfi_priv->hpd_mutex);
 
 	return rc;
 }
@@ -1331,6 +1344,8 @@ static int dp_mgr_hfi_parser(struct dp_mgr_hfi_priv *hfi_priv)
 		hfi_priv->aux_params_valid = true;
 
 	dp_parser_link_training_params(parser);
+	dp_parser_max_link_rate(parser);
+	dp_parser_max_lane_count(parser);
 
 	return 0;
 }
@@ -1661,7 +1676,7 @@ static void dp_mgr_hfi_post_open(struct dp_client *client)
 	hfi = hfi_priv->hfi[0];
 
 	if (!hfi_priv->generic_caps_sent && hfi) {
-		dp_hfi_send_panel_generic_caps(hfi);
+		dp_hfi_panel_init(hfi);
 		hfi_priv->generic_caps_sent = true;
 	}
 }
@@ -1685,7 +1700,7 @@ static void dp_mgr_hfi_handle_dp_info(struct dp_hfi *hfi, void *payload, u32 siz
 	info = payload;
 	edid_buf = &info->edid_modes_buf;
 
-	DP_INFO("EDID Info: stream_id=%d size=%u, link_rate=%u, lane_count=%u, bpp=%u, flags=%u\n",
+	DP_INFO("EDID Info: stream_id=%d size=%u, link_rate=%u, lane_count=%u, bpp=%u, flags=%x\n",
 			info->stream_id, edid_buf->size, info->link_rate,
 			info->lane_count, info->bits_per_pixel, info->flags);
 
@@ -1695,8 +1710,13 @@ static void dp_mgr_hfi_handle_dp_info(struct dp_hfi *hfi, void *payload, u32 siz
 		return;
 	}
 
-	hfi->connected = (edid_buf->size > 0);
-	if (!hfi->connected) {
+	mutex_lock(&hfi_priv->hpd_mutex);
+
+	/* Connection status is not in the payload - set connected=1 based on receiving EDID info */
+	if (edid_buf->size > 0) {
+		hfi->connected = true;
+	} else {
+		hfi->connected = false;
 		DP_INFO("Setting connected=0 due to empty EDID buffer\n");
 		goto end;
 	}
@@ -1748,10 +1768,13 @@ static void dp_mgr_hfi_handle_dp_info(struct dp_hfi *hfi, void *payload, u32 siz
 	}
 end:
 	_hfi_notify_hpd_user(hfi, hfi->connected);
+
 	if (hfi_priv->audio) {
 		ret = hfi_priv->audio->on(hfi_priv->audio);
 		(void)ret;
 	}
+
+	mutex_unlock(&hfi_priv->hpd_mutex);
 }
 
 static void dp_mgr_hfi_handle_hpd_status(struct dp_hfi *hfi, void *payload, u32 size)
@@ -1767,6 +1790,8 @@ static void dp_mgr_hfi_handle_hpd_status(struct dp_hfi *hfi, void *payload, u32 
 
 	hpd_status = (struct hfi_display_hpd_status *) payload;
 
+	mutex_lock(&hfi_priv->hpd_mutex);
+
 	switch (hpd_status->dp_evt) {
 	case HFI_DP_EVENT_HPD_UNPLUGGED:
 		DP_DEBUG("HPD_UNPLUGGED: conn:%d\n",
@@ -1778,36 +1803,28 @@ static void dp_mgr_hfi_handle_hpd_status(struct dp_hfi *hfi, void *payload, u32 
 		_hfi_notify_hpd_user(hfi, false);
 		break;
 	case HFI_DP_EVENT_HPD_PLUGGED:
+		/* this is for mst case where topology changed detected */
+		DP_DEBUG("HPD_PLUGGED conn:%d\n", (hfi->connector ? hfi->connector->base.id : -1));
+
 		_hfi_update_config(hfi_priv, &config);
+
+		hfi_priv->connected = true;
 		config.hpd_state = 1;
 		config.hpd_irq = 0;
 
-		if (hfi->disable_in_progress) {
-			/*
-			 * A plug arrived while the display framework is actively
-			 * tearing down the previous session. Sending the plug
-			 * immediately causes resource allocation errors. Store
-			 * the config and defer until unprepare, which is the
-			 * last step of the disable sequence and guarantees all
-			 * resources have been released.
-			 *
-			 * Set soft_unplug to suppress physical HPD attention
-			 * callbacks until the deferred plug is sent, preventing
-			 * a race with the synthetic replug.
-			 */
-			DP_INFO("HPD_PLUGGED: disable in progress, deferring to unprepare\n");
-			hfi->pending_plug_config   = config;
-			hfi->pending_synthetic_plug = true;
-			hfi_priv->soft_unplug       = true;
-		} else {
-			DP_INFO("HPD_PLUGGED: sending immediately\n");
-			_hfi_send_hot_plug(hfi_priv, &config);
-		}
-		hfi_priv->connected = true;
+		/*
+		 * add 20 ms delay here to ensure display_disabled had been done
+		 * before sending faked hpd-up event to dcp
+		 */
+		msleep(20);
+
+		_hfi_send_hot_plug(hfi_priv, &config);
 		break;
 	default:
 		break;
 	}
+
+	mutex_unlock(&hfi_priv->hpd_mutex);
 }
 
 static void dp_mgr_hfi_handle_hdcp1x_start(struct dp_hfi *hfi, void *payload, u32 size)
@@ -2659,17 +2676,15 @@ static int dp_mgr_hfi_prepare(struct dp_client *client, int panel_id)
 
 	DP_DEBUG("HFI prepare for stream_id: %d\n", stream_id);
 
-	/*
-	 * Cap active_streams at max_streams. During a compliance test session
-	 * prepare() is called once per video enable (initial + test-pattern),
-	 * which would push the counter above max_streams for a single SST
-	 * connection. Capping it ensures a single cleanup call brings it back
-	 * to zero and sets configured=false correctly.
-	 */
-	if (hfi_priv->active_streams < hfi_priv->max_streams)
-		hfi_priv->active_streams++;
+	mutex_lock(&hfi_priv->hpd_mutex);
+
+	/* Mode setting will be handled by the set_mode callback when needed */
+	/* For now, just return success as preparation is complete */
+
+	hfi_priv->active_streams++;
 
 	SDE_EVT32_EXTERNAL(stream_id, hfi_priv->connected, hfi_priv->active_streams);
+	mutex_unlock(&hfi_priv->hpd_mutex);
 end:
 	DP_DEBUG("%s: DP core power prepare\n", __func__);
 	return rc;
@@ -2707,7 +2722,7 @@ static int dp_mgr_hfi_enable(struct dp_client *client, int panel_id)
 
 	rc = dp_hfi_send_batch_cmd(hfi, hfi_client, true);
 	if (rc) {
-		DP_ERR("failed to send enable, rc=%d\n", rc);
+		DP_ERR("failed to send enable, stream_id=%d rc=%d\n", stream_id, rc);
 		goto error;
 	}
 
@@ -2766,8 +2781,6 @@ static int dp_mgr_hfi_pre_disable(struct dp_client *client, int panel_id)
 	hfi = hfi_priv->hfi[stream_id];
 	hfi_client = hfi->hfi_client;
 
-	hfi->disable_in_progress = true;
-
 	/* turn off audio if still enabled */
 	if (hfi_priv->audio)
 		hfi_priv->audio->off(hfi_priv->audio, false);
@@ -2778,7 +2791,7 @@ static int dp_mgr_hfi_pre_disable(struct dp_client *client, int panel_id)
 			HFI_PAYLOAD_TYPE_NONE, NULL, 0,
 			(HFI_HOST_FLAGS_NON_DISCARDABLE));
 	if (rc) {
-		DP_ERR("failed to send disable, rc=%d\n", rc);
+		DP_ERR("failed to send disable, stream_id=%d rc=%d\n", stream_id, rc);
 	} else {
 		DP_DEBUG("disable successful for panel_id=%d\n",
 				panel_id);
@@ -2897,25 +2910,7 @@ static int dp_mgr_hfi_unprepare(struct dp_client *client, int panel_id)
 
 	stream_id = panel_to_stream(hfi_priv, panel_id);
 
-	/*
-	 * Deferred synthetic-replug dispatch.
-	 *
-	 * If a synthetic plug arrived while the display framework was still
-	 * tearing down the previous session, the plug was stored and deferred.
-	 * We are now at the very end of the disable sequence — all resources
-	 * have been released. Send the deferred plug now and clear the
-	 * soft_unplug flag so physical HPD attention callbacks are no longer
-	 * suppressed.
-	 */
-	hfi_priv->hfi[stream_id]->disable_in_progress = false;
-
-	if (hfi_priv->hfi[stream_id]->pending_synthetic_plug) {
-		DP_INFO("sending deferred synthetic plug\n");
-		hfi_priv->hfi[stream_id]->pending_synthetic_plug = false;
-		hfi_priv->soft_unplug = false;
-		_hfi_send_hot_plug(hfi_priv, &hfi_priv->hfi[stream_id]->pending_plug_config);
-		goto end;
-	}
+	mutex_lock(&hfi_priv->hpd_mutex);
 
 	/* unprepare only when NOT connected */
 	if (!hfi_priv->connected) {
@@ -2935,6 +2930,8 @@ static int dp_mgr_hfi_unprepare(struct dp_client *client, int panel_id)
 	}
 
 	SDE_EVT32_EXTERNAL(stream_id, hfi_priv->connected, hfi_priv->active_streams);
+
+	mutex_unlock(&hfi_priv->hpd_mutex);
 
 end:
 	DP_DEBUG("%s: DP core power unprepare\n", __func__);
@@ -3330,6 +3327,7 @@ static bool dp_mgr_hfi_hpd_detect(struct dp_client *client, int panel_id)
 	struct dp_mgr_hfi_priv *hfi_priv = container_of(client, struct dp_mgr_hfi_priv, client);
 	u32 stream_id;
 	struct dp_hfi *hfi;
+	bool connected;
 
 	if (panel_id > DP_STREAMS_MAX)
 		return false;
@@ -3342,15 +3340,17 @@ static bool dp_mgr_hfi_hpd_detect(struct dp_client *client, int panel_id)
 	if (!hfi)
 		return false;
 
-	/* if dp was unplugged mark all streams as disconnected */
-	if (!hfi_priv->connected)
-		hfi->connected = false;
+	mutex_lock(&hfi_priv->hpd_mutex);
 
-	DP_DEBUG("conn %d panel %d stream %d status %d\n",
-			(hfi->connector ? hfi->connector->base.id : -1), panel_id,
-			stream_id, hfi->connected);
+	connected = hfi->connected;
 
-	return hfi->connected;
+	DP_DEBUG("conn=%d stream_id=%d connected=%d\n",
+				(hfi->connector ? hfi->connector->base.id : -1),
+				stream_id, connected);
+
+	mutex_unlock(&hfi_priv->hpd_mutex);
+
+	return connected;
 }
 
 void dp_mgr_hfi_set_mst_mode(struct dp_mgr_hfi_priv *hfi_priv, bool mst_en)
@@ -3449,6 +3449,8 @@ struct dp_client *dp_mgr_hfi_init(struct platform_device *pdev, struct dp_debug_
 	_parse_mst(hfi_priv);
 
 	init_completion(&hfi_priv->hpd_comp);
+
+	mutex_init(&hfi_priv->hpd_mutex);
 
 	DP_INFO("DP HFI display initialized successfully\n");
 	return client;
