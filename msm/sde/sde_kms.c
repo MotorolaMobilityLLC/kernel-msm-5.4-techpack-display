@@ -5278,6 +5278,28 @@ static int sde_kms_set_panel_feature(const struct msm_kms *kms,
 				SDE_INFO("cache the dsi_displays[%d] set param %d value %d\n",
 					i,param_info_msm.param_idx, param_info_msm.value);
 			}
+			if(param_info_msm.param_idx == PARAM_APL_ID) {
+				int scenario_id, scenario_state;
+
+				if (param_info_msm.value >= 10) {
+					scenario_id = param_info_msm.value / 10;
+					scenario_state = param_info_msm.value % 10;
+				} else {
+					scenario_id = APL_SCENARIO_ALS;
+					scenario_state = param_info_msm.value;
+				}
+
+				if (display->panel->apl_supported_scenarios_mask & (1 << scenario_id)) {
+					if (scenario_state == 1) {
+						display->panel->apl_scenarios_mask |= (1 << scenario_id);
+					} else {
+						display->panel->apl_scenarios_mask &= ~(1 << scenario_id);
+					}
+					display->panel->apl_state = (display->panel->apl_scenarios_mask > 0) ? APL_ON_STATE : APL_OFF_STATE;
+					SDE_INFO("cache APL: scenario_id=%d, state=%d, mask=0x%x, apl_state=%d\n",
+						scenario_id, scenario_state, display->panel->apl_scenarios_mask, display->panel->apl_state);
+				}
+			}
 			if (param_info_msm.param_idx == PARAM_HBM_ID && display->panel->param_cmds) {
 				display->panel->param_cmds[PARAM_HBM_ID].value = param_info_msm.value;
 				SDE_INFO("cache the dsi_displays[%d] set HBM param %d value %d\n",

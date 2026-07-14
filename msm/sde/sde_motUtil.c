@@ -223,6 +223,9 @@ static int _sde_debugfs_motUtil_kms_prop_test(struct sde_kms *kms,
 		case KMSPROPTEST_TYPE_DC:
 			conn_prop_idx = CONNECTOR_PROP_DC;
 			break;
+		case KMSPROPTEST_TYPE_APL:
+			conn_prop_idx = CONNECTOR_PROP_APL;
+			break;
 		case KMSPROPTEST_TYPE_COLOR:
 			conn_prop_idx = CONNECTOR_PROP_COLOR;
 			break;

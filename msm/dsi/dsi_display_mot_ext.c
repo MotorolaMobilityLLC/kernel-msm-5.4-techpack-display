@@ -854,6 +854,30 @@ bool dsi_panel_mot_parse_timing_from_file(struct dsi_display *display, int index
 			}
 		}
 
+		// qcom,mdss-dsi-apl-on-command
+		memset(keystr, 0, 128);
+		snprintf(keystr, 128, "qcom,mdss-dsi-apl-on-command");
+		keylen = strlen(keystr);
+		if ( strncmp(pline, keystr, keylen)  == 0) {
+			pr_info("Start parse commands for %s #####\\n", keystr);
+			if (dsi_panel_mot_parse_param_commands(pbuf - llen + keylen -1, &cmdstrlen, display, PARAM_APL_ID, DSI_CMD_SET_APL_ON, pbuf)) {
+					 pr_info("got commands of %s: cmdstrlen: %d\n", keystr, cmdstrlen);
+				pbuf += cmdstrlen;
+			}
+		}
+
+		// qcom,mdss-dsi-apl-off-command
+		memset(keystr, 0, 128);
+		snprintf(keystr, 128, "qcom,mdss-dsi-apl-off-command");
+		keylen = strlen(keystr);
+		if ( strncmp(pline, keystr, keylen)  == 0) {
+			pr_info("Start parse commands for %s #####\\n", keystr);
+			if (dsi_panel_mot_parse_param_commands(pbuf - llen + keylen -1, &cmdstrlen, display, PARAM_APL_ID, DSI_CMD_SET_APL_OFF, pbuf)) {
+					 pr_info("got commands of %s: cmdstrlen: %d\n", keystr, cmdstrlen);
+				pbuf += cmdstrlen;
+			}
+		}
+
 
 goContinue:
 		memset(plinebuf, 0, LCD_PARA_LINE_LEN);
@@ -1274,6 +1298,11 @@ static ssize_t dsi_display_parse_para_get(struct device *dev,
 		dsi_display_show_panel_para(pbuf, psubbuf, PARAM_DC_ID, DSI_CMD_SET_DC_ON, display);
 		memset(psubbuf, 0, PAGE_SIZE*2);
 		dsi_display_show_panel_para(pbuf, psubbuf, PARAM_DC_ID, DSI_CMD_SET_DC_OFF, display);
+
+		memset(psubbuf, 0, PAGE_SIZE*2);
+		dsi_display_show_panel_para(pbuf, psubbuf, PARAM_APL_ID, DSI_CMD_SET_APL_ON, display);
+		memset(psubbuf, 0, PAGE_SIZE*2);
+		dsi_display_show_panel_para(pbuf, psubbuf, PARAM_APL_ID, DSI_CMD_SET_APL_OFF, display);
 
 		//}
 		//dsi_panel_param_str_append(buf, pbuf, PAGE_SIZE);

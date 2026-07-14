@@ -110,6 +110,24 @@ static struct panel_param_val_map dc_map_s[DC_STATE_NUM] = {
 	{DC_ON_STATE, DSI_CMD_SET_DC_ON, NULL},
 };
 
+static struct panel_param_val_map apl_map[APL_STATE_NUM] = {
+	{APL_OFF_STATE, DSI_CMD_SET_APL_OFF, NULL},
+	{APL_ON_STATE, DSI_CMD_SET_APL_ON, NULL},
+};
+
+static struct panel_param_val_map apl_map_s[APL_STATE_NUM] = {
+	{APL_OFF_STATE, DSI_CMD_SET_APL_OFF, NULL},
+	{APL_ON_STATE, DSI_CMD_SET_APL_ON, NULL},
+};
+
+static const struct apl_scenario_name_map apl_scenarios_table[] = {
+	{ "als",    APL_SCENARIO_ALS },
+	{ "game",   APL_SCENARIO_GAME },
+	{ "video",  APL_SCENARIO_VIDEO },
+	{ "camera", APL_SCENARIO_CAMERA }, /* Extension scenario 4 */
+	{ "ui",     APL_SCENARIO_UI },     /* Extension scenario 5 */
+};
+
 static struct panel_param_val_map color_map[COLOR_STATE_NUM] = {
 	{COLOR_VBT_STATE, DSI_CMD_SET_COLOR_VBT, NULL},
 	{COLOR_STD_STATE, DSI_CMD_SET_COLOR_STD, NULL},
@@ -135,19 +153,23 @@ static struct panel_param dsi_panel_param[PANEL_IDX_MAX][PARAM_ID_NUM] = {
 		{"DC", dc_map, DC_STATE_NUM, DC_OFF_STATE,
 			DC_OFF_STATE, false},
 		{"COLOR", color_map, COLOR_STATE_NUM, COLOR_NONE_STATE,
-			COLOR_NONE_STATE, false}
+			COLOR_NONE_STATE, false},
+		{"APL", apl_map, APL_STATE_NUM, APL_OFF_STATE,
+			APL_OFF_STATE, false}
 	},
 	{
 		{"HBM", hbm_map_s, HBM_STATE_NUM, HBM_OFF_STATE,
 				HBM_OFF_STATE, false},
-		{"ACL", acl_map_s, ACL_STATE_NUM, ACL_OFF_STATE,
-				ACL_OFF_STATE, false},
 		{"CABC", cabc_map_s, CABC_STATE_NUM, CABC_UI_STATE,
 				CABC_UI_STATE, false},
+		{"ACL", acl_map_s, ACL_STATE_NUM, ACL_OFF_STATE,
+				ACL_OFF_STATE, false},
 		{"DC", dc_map_s, DC_STATE_NUM, DC_OFF_STATE,
 			DC_OFF_STATE, false},
 		{"COLOR", color_map_s, COLOR_STATE_NUM, COLOR_NONE_STATE,
-			COLOR_NONE_STATE, false}
+			COLOR_NONE_STATE, false},
+		{"APL", apl_map_s, APL_STATE_NUM, APL_OFF_STATE,
+			APL_OFF_STATE, false}
 	}
 };
 
@@ -1450,7 +1472,7 @@ error:
 	return rc;
 }
 
-static int dsi_panel_send_param_cmd(struct dsi_panel *panel,
+int dsi_panel_send_param_cmd(struct dsi_panel *panel,
                                 struct msm_param_info *param_info)
 {
 	int rc = 0;
@@ -1509,6 +1531,10 @@ static int dsi_panel_send_param_cmd(struct dsi_panel *panel,
 		if (!strcmp(panel_param->param_name, "DC")){
 			panel->dc_state = param_info->value;
 			pr_info("%s: panel->dc_state (%d)\n", __func__, panel->dc_state);
+		}
+		if (!strcmp(panel_param->param_name, "APL")){
+			panel->apl_state = param_info->value;
+			pr_info("%s: panel->apl_state (%d)\n", __func__, panel->apl_state);
 		}
 		DSI_INFO("(%d) is setting new value %d\n",
 			param_info->param_idx, param_info->value);
@@ -1757,6 +1783,79 @@ static int dsi_panel_set_dc(struct dsi_panel *panel,
 	return rc;
 };
 
+static int dsi_panel_set_apl_mode(struct dsi_panel *panel,
+                        struct msm_param_info *param_info)
+{
+	int rc = 0;
+	int scenario_id, scenario_state;
+	int target_apl_state;
+	struct msm_param_info local_param_info;
+
+	if (!panel || !param_info) {
+		DSI_ERR("invalid params\n");
+		return -EINVAL;
+	}
+
+	pr_info("Set APL raw value to (%d)\n", param_info->value);
+
+	/* 1. Parse the scenario ID and state from decimal XY encoding */
+	if (param_info->value >= 10) {
+		scenario_id = param_info->value / 10;
+		scenario_state = param_info->value % 10;
+	} else {
+		/* Fallback for older single-scenario upper layer: default to ALS */
+		scenario_id = APL_SCENARIO_ALS;
+		scenario_state = param_info->value;
+	}
+
+	/* 2. Validate if the scenario is supported in current project's dtsi */
+	if (!(panel->apl_supported_scenarios_mask & (1 << scenario_id))) {
+		pr_warn("%s: APL scenario %d is NOT supported/configured in dtsi, ignore this command!\n",
+			__func__, scenario_id);
+		return 0;
+	}
+
+	/* 3. Update the kernel-side scenario active mask */
+	if (scenario_state == 1) {
+		panel->apl_scenarios_mask |= (1 << scenario_id);
+	} else {
+		panel->apl_scenarios_mask &= ~(1 << scenario_id);
+	}
+
+	/* 4. Determine target APL hardware state based on combined active scenarios mask */
+	if (panel->apl_scenarios_mask > 0) {
+		target_apl_state = APL_ON_STATE;  /* 1 (ON) */
+	} else {
+		target_apl_state = APL_OFF_STATE; /* 0 (OFF) */
+	}
+
+	/* 5. Deduplicate: if target hardware state matches current physical state, skip sending command */
+	if (target_apl_state == panel->apl_state) {
+		pr_info("%s: Target state %d matches current APL state %d. Skip sending command.\n",
+			__func__, target_apl_state, panel->apl_state);
+		return 0;
+	}
+
+	pr_info("%s: STATE CHANGE! scenario_id=%d, state=%d, supported_mask=0x%x, active_mask=0x%x, physical: %d -> %d\n",
+		__func__, scenario_id, scenario_state,
+		panel->apl_supported_scenarios_mask,
+		panel->apl_scenarios_mask, panel->apl_state, target_apl_state);
+
+	/* 6. Construct local param_info with target APL hardware state */
+	local_param_info = *param_info;
+	local_param_info.value = target_apl_state;
+
+	/* 7. Save to curAPLModeParaInfo */
+	memcpy(&panel->curAPLModeParaInfo, &local_param_info, sizeof(struct msm_param_info));
+
+	/* 8. Send command to the panel */
+	rc = dsi_panel_send_param_cmd(panel, &local_param_info);
+	if (rc < 0)
+		DSI_ERR("%s: failed to send APL param cmds. ret=%d\n", __func__, rc);
+
+	return rc;
+};
+
 static int dsi_panel_set_color(struct dsi_panel *panel,
                         struct msm_param_info *param_info)
 {
@@ -1794,6 +1893,9 @@ int dsi_panel_set_param(struct dsi_panel *panel,
 		case PARAM_DC_ID :
 			rc = dsi_panel_set_dc(panel, param_info);
 			break;
+		case PARAM_APL_ID :
+			rc = dsi_panel_set_apl_mode(panel, param_info);
+			break;
 		case PARAM_COLOR_ID :
 			dsi_panel_set_color(panel, param_info);
 			break;
@@ -1814,7 +1916,7 @@ void dsi_panel_reset_param(struct dsi_panel *panel)
 	for (i = 0; i < PARAM_ID_NUM; i++) {
 		/* Since only panel support for now */
 		param = &dsi_panel_param[0][i];
-		if(i != PARAM_DC_ID && i != PARAM_HBM_ID)
+		if(i != PARAM_DC_ID && i != PARAM_HBM_ID && i != PARAM_APL_ID)
 			param->value = param->default_value;
 	}
 }
@@ -6380,6 +6482,43 @@ static int dsi_panel_parse_apl_config(struct dsi_panel *panel)
 
 	if (!apl_config->enable)
 		return 0;
+
+	/* Parse dtsi configured APL scenarios */
+	panel->apl_supported_scenarios_mask = 0;
+	panel->apl_scenarios_mask = 0;
+	{
+		int i = 0;
+		const char *scenario_name = NULL;
+
+		while (utils->read_string_index(utils->data, "qcom,apl-scenarios", i, &scenario_name) == 0) {
+			int j;
+			bool found = false;
+
+			for (j = 0; j < ARRAY_SIZE(apl_scenarios_table); j++) {
+				if (!strcmp(scenario_name, apl_scenarios_table[j].name)) {
+					panel->apl_supported_scenarios_mask |= (1 << apl_scenarios_table[j].id);
+					found = true;
+					break;
+				}
+			}
+
+			if (!found) {
+				pr_warn("%s: unknown APL scenario configured in dtsi: %s\n",
+					__func__, scenario_name);
+			} else {
+				pr_info("%s: APL scenario '%s' (ID %d) is enabled via DTSI\n",
+					__func__, scenario_name, apl_scenarios_table[j].id);
+			}
+			i++;
+		}
+
+		/* Downward compatibility: if not defined in dtsi, default to als */
+		if (i == 0) {
+			panel->apl_supported_scenarios_mask = (1 << APL_SCENARIO_ALS);
+			pr_info("%s: qcom,apl-scenarios not defined, default to enable als\n", __func__);
+		}
+	}
+
 	rc = utils->read_u32(utils->data,
 			"qcom,mdss-dsi-panel-APL-THRESHOLD-BL",
 			&(apl_config->apl_threshold));
@@ -10091,6 +10230,18 @@ error:
 		dsi_panel_send_param_cmd(panel, &panel->curDCModeParaInfo);
 		panel->curDCModeParaInfo.value = 1;
 		dsi_panel_send_param_cmd(panel, &panel->curDCModeParaInfo);
+	}
+	if(panel->apl_state) {
+		struct msm_param_info apl_param_info;
+
+		DSI_INFO("-: ensure apl mode is set\n");
+		panel->apl_state = APL_OFF_STATE;
+		if (panel->param_cmds)
+			panel->param_cmds[PARAM_APL_ID].value = APL_OFF_STATE;
+
+		apl_param_info.param_idx = PARAM_APL_ID;
+		apl_param_info.value = APL_ON_STATE;
+		dsi_panel_send_param_cmd(panel, &apl_param_info);
 	}
 	return rc;
 }

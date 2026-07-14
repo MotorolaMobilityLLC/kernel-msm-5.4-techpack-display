@@ -431,6 +431,26 @@ enum dc_state {
 	DC_STATE_NUM,
 };
 
+enum apl_state {
+	APL_OFF_STATE = 0,
+	APL_ON_STATE,
+	APL_STATE_NUM,
+};
+
+enum apl_scenario_id {
+	APL_SCENARIO_GAME = 1,
+	APL_SCENARIO_VIDEO,
+	APL_SCENARIO_ALS,
+	APL_SCENARIO_CAMERA,  /* Extended scenario 4 */
+	APL_SCENARIO_UI,      /* Extended scenario 5 */
+	APL_SCENARIO_MAX
+};
+
+struct apl_scenario_name_map {
+	const char *name;
+	enum apl_scenario_id id;
+};
+
 enum color_state {
 	COLOR_VBT_STATE = 0,
 	COLOR_STD_STATE,
@@ -717,8 +737,12 @@ struct dsi_panel {
        int paramVersion;
 	bool mot_nt37705A_read_cellid;
 	int dc_state;
+	int apl_state;
+	u32 apl_supported_scenarios_mask;
+	u32 apl_scenarios_mask;
 	int panel_power_cnt;
 	struct msm_param_info curDCModeParaInfo;
+	struct msm_param_info curAPLModeParaInfo;
 	bool panel_send_cmd;
 	bool esd_first_check;
 	bool check_pcd;
@@ -908,6 +932,8 @@ int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 		enum dsi_cmd_set_type type, bool do_peripheral_flush);
 
 int dsi_panel_set_param(struct dsi_panel *panel,
+			struct msm_param_info *param_info);
+int dsi_panel_send_param_cmd(struct dsi_panel *panel,
 			struct msm_param_info *param_info);
 
 int dsi_panel_set_partition_refreshrate(struct dsi_panel *panel,

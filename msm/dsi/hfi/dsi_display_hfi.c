@@ -332,6 +332,19 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 		dsi_display_set_param(display, &dc_param_info);
 	}
 
+	if (display->panel->apl_state) {
+		struct msm_param_info apl_param_info;
+
+		DSI_INFO("-: ensure apl mode is set\n");
+		display->panel->apl_state = APL_OFF_STATE;
+		if (display->panel->param_cmds)
+			display->panel->param_cmds[PARAM_APL_ID].value = APL_OFF_STATE;
+
+		apl_param_info.param_idx = PARAM_APL_ID;
+		apl_param_info.value = APL_ON_STATE;
+		dsi_panel_send_param_cmd(display->panel, &apl_param_info);
+	}
+
 	if (!rc) {
 		dsi_display_temp_comp_active_update(display);
 		dsi_display_temp_comp_start_polling(display);
