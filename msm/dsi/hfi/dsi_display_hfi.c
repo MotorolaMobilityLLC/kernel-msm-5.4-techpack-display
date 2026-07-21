@@ -275,7 +275,7 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 		struct dsi_panel *panel = display->panel;
 
 		/* For HFI continuous splash case - avoid panel-reset GPIO */
-		if (is_cont_splash && panel->disp_op == MSM_DISP_OP_HFI) {
+		if (display->is_cont_splash_enabled && panel->disp_op == MSM_DISP_OP_HFI) {
 			DSI_DEBUG("[%s] skipping panel reset in hfi path with cont-splash\n", panel->name);
 		} else {
 			rc = dsi_panel_reset(panel);
