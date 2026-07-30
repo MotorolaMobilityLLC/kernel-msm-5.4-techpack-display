@@ -438,9 +438,9 @@ enum apl_state {
 };
 
 enum apl_scenario_id {
-	APL_SCENARIO_GAME = 1,
+	APL_SCENARIO_ALS = 1,
+	APL_SCENARIO_GAME,
 	APL_SCENARIO_VIDEO,
-	APL_SCENARIO_ALS,
 	APL_SCENARIO_CAMERA,  /* Extended scenario 4 */
 	APL_SCENARIO_UI,      /* Extended scenario 5 */
 	APL_SCENARIO_MAX
