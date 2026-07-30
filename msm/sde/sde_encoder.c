@@ -7789,6 +7789,10 @@ u32 sde_encoder_helper_get_kickoff_timeout_ms(struct drm_encoder *drm_enc)
 		return DEFAULT_KICKOFF_TIMEOUT_MS;
 	}
 
+	sde_enc = to_sde_encoder_virt(drm_enc);
+	if (sde_enc && sde_enc->is_dummy)
+		return 1000; /* 1s kickoff timeout for dummy/sim panels */
+
 	sde_kms = sde_encoder_get_kms(drm_enc);
 	if (!sde_kms)
 		return DEFAULT_KICKOFF_TIMEOUT_MS;
@@ -7805,7 +7809,6 @@ u32 sde_encoder_helper_get_kickoff_timeout_ms(struct drm_encoder *drm_enc)
 	if (test_bit(SDE_FEATURE_EMULATED_ENV, sde_kms->catalog->features))
 		return MAX_KICKOFF_TIMEOUT_MS;
 
-	sde_enc = to_sde_encoder_virt(src_enc);
 	fps = sde_encoder_get_idle_fps(sde_enc);
 
 	if (!fps || fps >= DEFAULT_TIMEOUT_FPS_THRESHOLD)
@@ -8936,6 +8939,17 @@ static int sde_encoder_setup_display(struct sde_encoder_virt *sde_enc,
 		}
 
 	}
+
+	sde_enc->is_dummy = disp_info->is_te_using_watchdog_timer ||
+		(disp_info->panel_name[0] &&
+		 (strstr(disp_info->panel_name, "sim") ||
+		  strstr(disp_info->panel_name, "simulated") ||
+		  strstr(disp_info->panel_name, "dummy") ||
+		  strstr(disp_info->panel_name, "Dummy")));
+
+	pr_info("[VERIFY_LOG] %s: panel_name='%s', is_te_using_watchdog_timer=%d, is_dummy=%d\n",
+			__func__, disp_info->panel_name, disp_info->is_te_using_watchdog_timer, sde_enc->is_dummy);
+
 	mutex_unlock(&sde_enc->enc_lock);
 
 	return ret;

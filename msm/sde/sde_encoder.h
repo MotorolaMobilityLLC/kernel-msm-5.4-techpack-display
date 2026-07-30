@@ -707,6 +707,7 @@ struct sde_encoder_virt {
 	bool cesta_scc_override;
 	struct hfi_encoder *hfi_encoder;
 	struct sde_encoder_hal_funcs hal_ops;
+	bool is_dummy;
 };
 
 #define to_sde_encoder_virt(x) container_of(x, struct sde_encoder_virt, base)

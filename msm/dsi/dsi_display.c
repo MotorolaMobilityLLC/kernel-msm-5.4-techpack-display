@@ -9033,8 +9033,13 @@ int dsi_display_get_info(struct drm_connector *connector,
 	info->panel_id = display->panel->panel_id;
 	info->panel_ver = display->panel->panel_ver;
 	info->panel_regDA = display->panel->panel_regDA;
-	strncpy(info->panel_name, display->panel->panel_name,
-				sizeof(display->panel->panel_name));
+	if (display->panel->panel_name[0] && strcmp(display->panel->panel_name, "unknown")) {
+		strscpy(info->panel_name, display->panel->panel_name,
+					sizeof(info->panel_name));
+	} else {
+		strscpy(info->panel_name, display->panel->name,
+					sizeof(info->panel_name));
+	}
 	strncpy(info->panel_supplier, display->panel->panel_supplier,
 				sizeof(display->panel->panel_supplier));
 
