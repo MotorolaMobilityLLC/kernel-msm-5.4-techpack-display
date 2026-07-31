@@ -29,14 +29,12 @@ static int dsi_display_temp_comp_send_cmds(struct dsi_display *display, int bin)
 	    !display->temp_comp_cmds)
 		return 0;
 
-	DSI_INFO("MOT_TEMP_COMP: [%s] bin=%d, val=0x%02x\n",
-			display->name, bin, display->temp_comp_cmds[bin]);
-
 	if (display->last_sent_temp_bin == bin) {
-		DSI_INFO("MOT_TEMP_COMP: [%s] bin (%d) unchanged, skip sending cmds\n",
-				display->name, bin);
 		return 0;
 	}
+
+	DSI_INFO("MOT_TEMP_COMP: [%s] bin=%d, val=0x%02x\n",
+			display->name, bin, display->temp_comp_cmds[bin]);
 
 	if (bin < 0 || bin >= (int)display->temp_bins_count) {
 		DSI_ERR("MOT_TEMP_COMP: [%s] invalid bin index %d\n", display->name, bin);
@@ -132,12 +130,12 @@ static int dsi_display_get_temp_bin(struct dsi_display *display, int temp_millic
 
 	for (i = 0; i < display->temp_bins_count; i++) {
 		if (temp_c >= display->temp_bins[i]) {
-			DSI_INFO("MOT_TEMP_COMP: temp=%dC, matched bin=%d (threshold=%d)\n",
+			DSI_DEBUG("MOT_TEMP_COMP: temp=%dC, matched bin=%d (threshold=%d)\n",
 					temp_c, i, display->temp_bins[i]);
 			return i;
 		}
 	}
-	DSI_INFO("MOT_TEMP_COMP: temp=%dC, matched lowest bin=%d\n",
+	DSI_DEBUG("MOT_TEMP_COMP: temp=%dC, matched lowest bin=%d\n",
 			temp_c, display->temp_bins_count - 1);
 	return display->temp_bins_count - 1; /* Lowest bin */
 }
@@ -151,7 +149,7 @@ static void dsi_display_temp_comp_active_fetch(struct dsi_display *display)
 		return;
 
 	rc = thermal_zone_get_temp(display->tz_dev, &temp);
-	DSI_INFO("MOT_TEMP_COMP: [%s] active_fetch: tz=%s, raw_temp=%d, rc=%d\n",
+	DSI_DEBUG("MOT_TEMP_COMP: [%s] active_fetch: tz=%s, raw_temp=%d, rc=%d\n",
 			display->name, display->temp_comp_tz_name, temp, rc);
 	if (!rc) {
 		int bin = dsi_display_get_temp_bin(display, temp);
@@ -183,19 +181,29 @@ static void dsi_display_temp_comp_worker(struct work_struct *work)
 		goto schedule;
 
 	rc = thermal_zone_get_temp(display->tz_dev, &temp);
-	DSI_INFO("MOT_TEMP_COMP: [%s] polling: tz=%s, raw_temp=%d, rc=%d\n",
+	DSI_DEBUG("MOT_TEMP_COMP: [%s] polling: tz=%s, raw_temp=%d, rc=%d\n",
 			display->name, display->temp_comp_tz_name, temp, rc);
 	if (!rc) {
 		int bin = dsi_display_get_temp_bin(display, temp);
+		bool changed = false;
 
 		mutex_lock(&display->temp_comp_lock);
 		if (display->cur_temp_bin != bin) {
 			DSI_INFO("MOT_TEMP_COMP: [%s] bin change detected: %d -> %d\n",
 					display->name, display->cur_temp_bin, bin);
 			display->cur_temp_bin = bin;
-			dsi_display_temp_comp_cmds_wrapper(display, bin);
+			changed = true;
 		}
 		mutex_unlock(&display->temp_comp_lock);
+
+		if (changed) {
+			rc = dsi_display_temp_comp_cmds_wrapper(display, bin);
+			if (rc < 0) {
+				mutex_lock(&display->temp_comp_lock);
+				display->cur_temp_bin = -1;
+				mutex_unlock(&display->temp_comp_lock);
+			}
+		}
 	}
 
 schedule:
@@ -209,12 +217,12 @@ void dsi_display_temp_comp_start_polling(struct dsi_display *display)
 		return;
 
 	mutex_lock(&display->temp_comp_lock);
-	DSI_INFO("MOT_TEMP_COMP: [%s] start_polling called, currently running=%d\n",
+	DSI_DEBUG("MOT_TEMP_COMP: [%s] start_polling called, currently running=%d\n",
 			display->name, display->temp_comp_work_running);
 	if (!display->temp_comp_work_running) {
 		display->temp_comp_work_running = true;
 		schedule_delayed_work(&display->temp_comp_work, 0);
-		DSI_INFO("MOT_TEMP_COMP: [%s] polling task scheduled\n", display->name);
+		DSI_DEBUG("MOT_TEMP_COMP: [%s] polling task scheduled\n", display->name);
 	}
 	mutex_unlock(&display->temp_comp_lock);
 }
@@ -225,18 +233,20 @@ void dsi_display_temp_comp_stop_polling(struct dsi_display *display)
 		return;
 
 	mutex_lock(&display->temp_comp_lock);
-	DSI_INFO("MOT_TEMP_COMP: [%s] stop_polling called, currently running=%d\n",
+	DSI_DEBUG("MOT_TEMP_COMP: [%s] stop_polling called, currently running=%d\n",
 			display->name, display->temp_comp_work_running);
 	display->temp_comp_work_running = false;
 	display->last_sent_temp_bin = -1;
 	mutex_unlock(&display->temp_comp_lock);
 
 	cancel_delayed_work_sync(&display->temp_comp_work);
-	DSI_INFO("MOT_TEMP_COMP: [%s] polling task cancelled\n", display->name);
+	DSI_DEBUG("MOT_TEMP_COMP: [%s] polling task cancelled\n", display->name);
 }
 
 void dsi_display_temp_comp_update(struct dsi_display *display)
 {
+	int bin = -1;
+
 	if (!display || !display->temp_comp_enabled)
 		return;
 
@@ -245,9 +255,18 @@ void dsi_display_temp_comp_update(struct dsi_display *display)
 
 	mutex_lock(&display->temp_comp_lock);
 	if (display->cur_temp_bin >= 0) {
-		dsi_display_temp_comp_cmds_wrapper(display, display->cur_temp_bin);
+		bin = display->cur_temp_bin;
 	}
 	mutex_unlock(&display->temp_comp_lock);
+
+	if (bin >= 0) {
+		int rc = dsi_display_temp_comp_cmds_wrapper(display, bin);
+		if (rc < 0) {
+			mutex_lock(&display->temp_comp_lock);
+			display->cur_temp_bin = -1;
+			mutex_unlock(&display->temp_comp_lock);
+		}
+	}
 }
 
 void dsi_display_temp_comp_update_locked(struct dsi_display *display)
@@ -258,7 +277,10 @@ void dsi_display_temp_comp_update_locked(struct dsi_display *display)
 	mutex_lock(&display->temp_comp_lock);
 	if (display->cur_temp_bin >= 0) {
 		/* Called from dsi_display_set_backlight which already holds panel_lock */
-		dsi_display_temp_comp_send_cmds(display, display->cur_temp_bin);
+		int rc = dsi_display_temp_comp_send_cmds(display, display->cur_temp_bin);
+		if (rc < 0) {
+			display->cur_temp_bin = -1;
+		}
 	}
 	mutex_unlock(&display->temp_comp_lock);
 }

@@ -302,7 +302,7 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	}
 
 	if (panel->bl_config.bl_level == 0 && bl_lvl > 0) {
-		DSI_INFO("MOT_TEMP_COMP: [%s] trigger update on screen on (bl 0->%u)\n",
+		DSI_DEBUG("MOT_TEMP_COMP: [%s] trigger update on screen on (bl 0->%u)\n",
 				dsi_display->name, bl_lvl);
 		dsi_display_temp_comp_active_update_locked(dsi_display);
 	}
@@ -10454,7 +10454,7 @@ int dsi_display_set_mode(struct dsi_display *display,
 	memcpy(display->panel->cur_mode, &adj_mode, sizeof(adj_mode));
 
 	/* Trigger temperature compensation update AFTER cur_mode has new data */
-	DSI_INFO("MOT_TEMP_COMP: [%s] trigger update\n", display->name);
+	DSI_DEBUG("MOT_TEMP_COMP: [%s] trigger update\n", display->name);
 	dsi_display_temp_comp_update(display);
 error:
 	mutex_unlock(&display->display_lock);
@@ -11694,7 +11694,7 @@ int dsi_display_enable(struct dsi_display *display)
 
 		dsi_display_enable_status(display, true);
 
-		DSI_INFO("MOT_TEMP_COMP: [%s] trigger update\n", display->name);
+		DSI_DEBUG("MOT_TEMP_COMP: [%s] trigger update\n", display->name);
 		dsi_display_temp_comp_update(display);
 		dsi_display_temp_comp_start_polling(display);
 	}
