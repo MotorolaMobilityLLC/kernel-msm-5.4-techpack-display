@@ -20,6 +20,7 @@
 #include "dsi_hfi.h"
 #include "dsi_pwr.h"
 #include "dsi_panel.h"
+#include "dsi_display_mot_ext.h"
 #include "sde_connector.h"
 #include "sde_kms.h"
 #include "sde_dbg.h"
@@ -348,6 +349,9 @@ int dsi_display_hfi_enable(struct dsi_display *display)
 	if (!rc) {
 		dsi_display_temp_comp_active_update(display);
 		dsi_display_temp_comp_start_polling(display);
+
+		// Execute panel-specific BOE ILI97712A gamma readback and recalculation synchronously if enabled
+		boe_ili97712a_gamma_recomp_init(display);
 	}
 
 error:

@@ -6934,6 +6934,8 @@ static int dsi_panel_parse_mot_panel_config(struct dsi_panel *panel,
        }
 	panel->mot_nt37705A_read_cellid = of_property_read_bool(of_node,
 				"qcom,mot_nt37705A_read_cellid");
+	panel->mot_boe_ili97712a_gamma_recomp_enabled = of_property_read_bool(of_node,
+				"qcom,mot-boe-ili97712a-gamma-recomp-enabled");
 
 	panel->esd_first_check = false;
 	panel->check_pcd = of_property_read_bool(of_node,

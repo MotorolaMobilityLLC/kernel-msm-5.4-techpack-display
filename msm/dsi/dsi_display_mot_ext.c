@@ -27,6 +27,7 @@
 #include <linux/firmware.h>
 
 #include "msm_drv.h"
+#include "hfi/dsi_hfi.h"
 #include "sde_connector.h"
 #include "msm_mmu.h"
 #include <linux/alarmtimer.h>
@@ -1743,6 +1744,248 @@ static void dsi_display_read_cellid(struct dsi_display_ctrl *ctrl,
 		mot_nt37705A_display_read_cellid(ctrl, display);
 		mutex_unlock(&display->panel->panel_lock);
 	}
+}
+
+static int boe_ili97712a_read_gamma_regs(struct dsi_panel *panel, struct dsi_display *display,
+					u8 reg_98_val, u8 *rx_buf)
+{
+	int rc;
+	struct mipi_dsi_device *dsi;
+	struct dsi_cmd_desc cmd;
+	u8 tx_payload = 0x80;
+
+	if (!panel || !display)
+		return -EINVAL;
+
+	dsi = &panel->mipi_device;
+
+	// 1. Write FF 5A A5 2F
+	rc = mipi_dsi_dcs_write(dsi, 0xFF, (u8[]){0x5A, 0xA5, 0x2F}, 3);
+	if (rc < 0) {
+		DSI_ERR("[%s] FF write failed, rc=%d\n", panel->name, rc);
+		return rc;
+	}
+
+	// 2. Write 98 reg_98_val
+	rc = mipi_dsi_dcs_write(dsi, 0x98, (u8[]){reg_98_val}, 1);
+	if (rc < 0) {
+		DSI_ERR("[%s] 98 write failed, rc=%d\n", panel->name, rc);
+		return rc;
+	}
+
+	// 3. Read 80 register (6 bytes)
+	memset(&cmd, 0x00, sizeof(struct dsi_cmd_desc));
+	cmd.msg.type = 0x06;
+	cmd.msg.channel = 0;
+	cmd.msg.flags = MIPI_DSI_MSG_REQ_ACK;
+	cmd.msg.tx_len = 1;
+	cmd.msg.tx_buf = &tx_payload;
+	cmd.msg.rx_len = 6;
+	cmd.msg.rx_buf = rx_buf;
+	cmd.ctrl_flags = DSI_CTRL_CMD_READ;
+
+	rc = dsi_host_transfer_sub(&display->host, &cmd, false);
+	if (rc < 0) {
+		DSI_ERR("[%s] 80 read failed, rc=%d\n", panel->name, rc);
+		return rc;
+	}
+
+	return 0;
+}
+
+void boe_ili97712a_update_cmd_sets(struct dsi_panel *panel, struct dsi_display *display,
+					  const u8 *r1, const u8 *r1_new,
+					  const u8 *r2, const u8 *r2_new,
+					  const u8 *r3, const u8 *r3_new,
+					  const u8 *r4, const u8 *r4_new)
+{
+	struct dsi_cmd_desc *cmds;
+	u32 count;
+	int m, i;
+
+	if (!panel || !display)
+		return;
+
+	DSI_INFO("[%s] Updating DSI_CMD_SET_ON across all %u timing modes\n",
+		 panel->name, panel->num_display_modes);
+
+	for (m = 0; m < (int)panel->num_display_modes; m++) {
+		int r1_count = 0, r2_count = 0, r3_count = 0, r4_count = 0;
+
+		if (!display->modes[m].priv_info)
+			continue;
+
+		cmds = display->modes[m].priv_info->cmd_sets[DSI_CMD_SET_ON].cmds;
+		count = display->modes[m].priv_info->cmd_sets[DSI_CMD_SET_ON].count;
+
+		if (!cmds || !count)
+			continue;
+
+		for (i = 0; i < (int)count - 1; i++) {
+			u8 *tx_buf = (u8 *)cmds[i].msg.tx_buf;
+			u32 tx_len = cmds[i].msg.tx_len;
+
+			if (!tx_buf || tx_len != 2)
+				continue;
+
+			if (tx_buf[0] == 0x98) {
+				u8 val_98 = tx_buf[1];
+				u8 *next_tx_buf = (u8 *)cmds[i+1].msg.tx_buf;
+				u32 next_tx_len = cmds[i+1].msg.tx_len;
+
+				/* Reg 0x80 + 6 data bytes = 7 bytes total payload */
+				if (next_tx_buf && next_tx_len == 7 && next_tx_buf[0] == 0x80) {
+					if (val_98 == 0x0A) {
+						r1_count++;
+						if (r1_count == 1) {
+							// Step 2: replace with r1_new
+							memcpy(next_tx_buf + 1, r1_new, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 2 98 0A: updated 80 with calculated values\n", panel->name, m);
+						} else if (r1_count == 2) {
+							// Step 5: replace with r1
+							memcpy(next_tx_buf + 1, r1, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 5 98 0A: updated 80 with original values\n", panel->name, m);
+						}
+					} else if (val_98 == 0x0B) {
+						r2_count++;
+						if (r2_count == 1) {
+							// Step 2: replace with r2_new
+							memcpy(next_tx_buf + 1, r2_new, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 2 98 0B: updated 80 with calculated values\n", panel->name, m);
+						} else if (r2_count == 2) {
+							// Step 5: replace with r2
+							memcpy(next_tx_buf + 1, r2, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 5 98 0B: updated 80 with original values\n", panel->name, m);
+						}
+					} else if (val_98 == 0x16) {
+						r3_count++;
+						if (r3_count == 1) {
+							// Step 2: replace with r3_new
+							memcpy(next_tx_buf + 1, r3_new, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 2 98 16: updated 80 with calculated values\n", panel->name, m);
+						} else if (r3_count == 2) {
+							// Step 5: replace with r3
+							memcpy(next_tx_buf + 1, r3, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 5 98 16: updated 80 with original values\n", panel->name, m);
+						}
+					} else if (val_98 == 0x17) {
+						r4_count++;
+						if (r4_count == 1) {
+							// Step 2: replace with r4_new
+							memcpy(next_tx_buf + 1, r4_new, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 2 98 17: updated 80 with calculated values\n", panel->name, m);
+						} else if (r4_count == 2) {
+							// Step 5: replace with r4
+							memcpy(next_tx_buf + 1, r4, 6);
+							DSI_INFO("[%s] Mode[%d]: Step 5 98 17: updated 80 with original values\n", panel->name, m);
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Global cached variables to hold original and recalculated values
+static u8 g_r1[6] = {0}, g_r1_new[6] = {0};
+static u8 g_r2[6] = {0}, g_r2_new[6] = {0};
+static u8 g_r3[6] = {0}, g_r3_new[6] = {0};
+static u8 g_r4[6] = {0}, g_r4_new[6] = {0};
+static bool g_gamma_cached = false;
+
+int boe_ili97712a_gamma_recomp_init(struct dsi_display *display)
+{
+	struct dsi_panel *panel;
+	u32 val1, val2, val3, val4;
+	u32 val1_new, val2_new, val3_new, val4_new;
+	int read_rc = 0;
+
+	if (!display || !display->panel)
+		return -EINVAL;
+
+	panel = display->panel;
+
+	if (!panel->mot_boe_ili97712a_gamma_recomp_enabled)
+		return 0;
+
+	/* Skip if we are in Always On Display (AOD) or Low Power Modes */
+	if (panel->power_mode == SDE_MODE_DPMS_LP1 || panel->power_mode == SDE_MODE_DPMS_LP2 || panel->aod_config.aod_state) {
+		DSI_INFO("[%s] Skipping gamma recomp: power_mode=%d, aod_state=%d\n",
+			 panel->name, panel->power_mode, panel->aod_config.aod_state);
+		return 0;
+	}
+
+	mutex_lock(&panel->panel_lock);
+
+	if (!g_gamma_cached) {
+		DSI_INFO("[%s] Performing one-time gamma readback on boot...\n", panel->name);
+
+		read_rc = boe_ili97712a_read_gamma_regs(panel, display, 0x0A, g_r1);
+		if (!read_rc)
+			read_rc = boe_ili97712a_read_gamma_regs(panel, display, 0x0B, g_r2);
+		if (!read_rc)
+			read_rc = boe_ili97712a_read_gamma_regs(panel, display, 0x16, g_r3);
+		if (!read_rc)
+			read_rc = boe_ili97712a_read_gamma_regs(panel, display, 0x17, g_r4);
+
+		if (read_rc) {
+			DSI_ERR("[%s] Standalone Gamma readback failed, rc=%d\n", panel->name, read_rc);
+			mutex_unlock(&panel->panel_lock);
+			return read_rc;
+		}
+
+		// Parse original values (last 2 bytes)
+		val1 = ((u32)g_r1[4] << 8) | g_r1[5];
+		val2 = ((u32)g_r2[4] << 8) | g_r2[5];
+		val3 = ((u32)g_r3[4] << 8) | g_r3[5];
+		val4 = ((u32)g_r4[4] << 8) | g_r4[5];
+
+		// Calculate new values (val / 0.95 * 0.87) using integer math to avoid float link errors
+		val1_new = (val1 * 87 + 47) / 95;
+		val2_new = (val2 * 87 + 47) / 95;
+		val3_new = (val3 * 87 + 47) / 95;
+		val4_new = (val4 * 87 + 47) / 95;
+
+		// Build write buffers (first 4 bytes set to 0x00)
+		g_r1_new[4] = (val1_new >> 8) & 0xFF;
+		g_r1_new[5] = val1_new & 0xFF;
+
+		g_r2_new[4] = (val2_new >> 8) & 0xFF;
+		g_r2_new[5] = val2_new & 0xFF;
+
+		g_r3_new[4] = (val3_new >> 8) & 0xFF;
+		g_r3_new[5] = val3_new & 0xFF;
+
+		g_r4_new[4] = (val4_new >> 8) & 0xFF;
+		g_r4_new[5] = val4_new & 0xFF;
+
+		// Print detailed logs
+		DSI_INFO("[%s] Standalone Gamma calculations and values details:\n", panel->name);
+		DSI_INFO("[%s] 120Hz 5nit L0: original bytes: %6ph, 16-bit val: %u, calculated 16-bit val: %u, calculated bytes: %6ph\n",
+			 panel->name, g_r1, val1, val1_new, g_r1_new);
+		DSI_INFO("[%s] 120Hz 2nit L0: original bytes: %6ph, 16-bit val: %u, calculated 16-bit val: %u, calculated bytes: %6ph\n",
+			 panel->name, g_r2, val2, val2_new, g_r2_new);
+		DSI_INFO("[%s]  90Hz 5nit L0: original bytes: %6ph, 16-bit val: %u, calculated 16-bit val: %u, calculated bytes: %6ph\n",
+			 panel->name, g_r3, val3, val3_new, g_r3_new);
+		DSI_INFO("[%s]  90Hz 2nit L0: original bytes: %6ph, 16-bit val: %u, calculated 16-bit val: %u, calculated bytes: %6ph\n",
+			 panel->name, g_r4, val4, val4_new, g_r4_new);
+
+		// Update in-memory command sets across all modes once
+		boe_ili97712a_update_cmd_sets(panel, display, g_r1, g_r1_new, g_r2, g_r2_new, g_r3, g_r3_new, g_r4, g_r4_new);
+
+		// Package and send the updated initialization sets to DCP's buffer using native API
+		read_rc = dsi_hfi_panel_init(display, panel);
+		if (read_rc) {
+			DSI_ERR("[%s] Failed to send updated panel init to DCP, rc=%d\n", panel->name, read_rc);
+			mutex_unlock(&panel->panel_lock);
+			return read_rc;
+		}
+
+		g_gamma_cached = true;
+	}
+
+	mutex_unlock(&panel->panel_lock);
+	return 0;
 }
 
 int dsi_display_read_8s(struct dsi_display *display)

@@ -45,6 +45,13 @@
  */
 int dsi_display_ext_init(struct dsi_display *display);
 bool dsi_panel_mot_parse_timing_from_file(struct dsi_display *display, int index);
+void boe_ili97712a_update_cmd_sets(struct dsi_panel *panel, struct dsi_display *display,
+					  const u8 *r1, const u8 *r1_new,
+					  const u8 *r2, const u8 *r2_new,
+					  const u8 *r3, const u8 *r3_new,
+					  const u8 *r4, const u8 *r4_new);
+int boe_ili97712a_gamma_recomp_init(struct dsi_display *display);
+
 int dsi_display_read_8s(struct dsi_display *display);
 int mot_atoi(const char *src);
 

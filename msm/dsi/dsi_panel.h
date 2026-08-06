@@ -736,6 +736,7 @@ struct dsi_panel {
 	bool tp_state_check_enable;
        int paramVersion;
 	bool mot_nt37705A_read_cellid;
+	bool mot_boe_ili97712a_gamma_recomp_enabled;
 	int dc_state;
 	int apl_state;
 	u32 apl_supported_scenarios_mask;
