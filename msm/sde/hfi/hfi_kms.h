@@ -134,6 +134,20 @@ struct hfi_hwfence_data {
 #endif
 
 /**
+ * struct hfi_kms_batch_info - batch commit state for one CRTC iteration
+ * @index:      value of CRTC_PROP_BATCH_INDEX for this commit
+ * @size:       value of CRTC_PROP_BATCH_SIZE for this commit
+ * @usecase_id: HFI usecase mapped from CRTC_PROP_BATCH_TYPE
+ * @is_batch:   true when this commit belongs to a batch sequence
+ */
+struct hfi_kms_batch_info {
+	u32 index;
+	u32 size;
+	enum hfi_batch_usecase_id usecase_id;
+	bool is_batch;
+};
+
+/**
  * struct hfi_kms - virtualized hfi kms structure
  * @base: Pointer to base sde kms structure
  * @hfi_client: hfi client structure
@@ -333,5 +347,21 @@ int hfi_kms_set_uidle_disable(struct hfi_kms *hfi_kms, bool disable);
  * Returns 0 on success, negative error code on failure.
  */
 int hfi_kms_set_uidle_perf_cnt(struct hfi_kms *hfi_kms, u32 val);
+
+/**
+ * hfi_kms_get_batch_info - populate batch commit state from CRTC state
+ * @hfi_kms: Pointer to hfi_kms structure
+ * @crtc_state: Pointer to DRM CRTC state
+ * @info: Output batch info populated from CRTC state batch properties
+ */
+void hfi_kms_get_batch_info(struct hfi_kms *hfi_kms, struct drm_crtc_state *crtc_state,
+		struct hfi_kms_batch_info *info);
+
+/**
+ * hfi_kms_is_gmu_lsr_batch - check if batch belongs to the GMU LSR usecase
+ * @batch: Pointer to batch commit info
+ * Returns: true if batch usecase is GMU LSR (reprojection), false otherwise
+ */
+bool hfi_kms_is_gmu_lsr_batch(const struct hfi_kms_batch_info *batch);
 
 #endif // _HFI_KMS_H_
