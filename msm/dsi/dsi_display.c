@@ -32,7 +32,19 @@
 #include "hfi_kms.h"
 #include "dsi_display_mot_ext.h"
 #include "dsi_display_temp_comp.h"
+#include <linux/workqueue.h>
 #include <linux/pinctrl/qcom-pinctrl.h>
+
+static u8 boot_cellid_cache[MAX_PANEL_CELLID];
+static ssize_t boot_cellid_cache_len = 0;
+static bool boot_cellid_cached = false;
+static bool has_suspended_resumed = false;
+static struct dsi_display *g_dsi_display = NULL;
+static struct delayed_work boot_cellid_work;
+static int boot_cellid_retries = 0;
+#define MAX_BOOT_CELLID_RETRIES 15
+
+static int dsi_display_read_cellid(struct dsi_display *display);
 
 #define to_dsi_display(x) container_of(x, struct dsi_display, host)
 #define INT_BASE_10 10
@@ -299,6 +311,13 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		mutex_lock(&dsi_display->temp_comp_lock);
 		dsi_display->last_sent_temp_bin = -1;
 		mutex_unlock(&dsi_display->temp_comp_lock);
+	}
+
+	if (bl_lvl == 0 && boot_cellid_cached) {
+		has_suspended_resumed = true;
+		boot_cellid_cached = false;
+		boot_cellid_cache_len = 0;
+		pr_info("%s: Sleep detected (bl_lvl=0), invalidated boot cellid cache\n", __func__);
 	}
 
 	if (panel->bl_config.bl_level == 0 && bl_lvl > 0) {
@@ -7825,6 +7844,74 @@ static ssize_t panelBLExponent_show(struct device *device,
 	    return scnprintf(buf, PAGE_SIZE, "%s\n", "Not a DSI panel");
 }
 
+static void boot_cellid_work_func(struct work_struct *work)
+{
+	struct dsi_display *display = g_dsi_display;
+	struct dsi_panel *panel;
+	int read_rc;
+
+	if (!display) {
+		pr_err("%s: display is NULL\n", __func__);
+		return;
+	}
+
+	if (has_suspended_resumed) {
+		pr_info("%s: suspend/resume has occurred, stopping boot cellid caching\n", __func__);
+		return;
+	}
+
+	if (boot_cellid_cached) {
+		pr_info("%s: boot cellid already cached, stopping\n", __func__);
+		return;
+	}
+
+	panel = display->panel;
+	if (!panel) {
+		pr_err("%s: panel is NULL\n", __func__);
+		return;
+	}
+
+	if (panel->bl_config.bl_level <= 0) {
+		pr_info("%s: backlight is 0, rescheduling (retries: %d/%d)\n",
+			__func__, boot_cellid_retries, MAX_BOOT_CELLID_RETRIES);
+		goto reschedule;
+	}
+
+	read_rc = dsi_display_read_cellid(display);
+	if (!read_rc) {
+		ssize_t len = (panel->cellid_config.cellid_rlen > MAX_PANEL_CELLID) ?
+						 MAX_PANEL_CELLID : panel->cellid_config.cellid_rlen;
+		if (len > 0) {
+			int k;
+			bool has_data = false;
+			for (k = 0; k < len; k++) {
+				if (panel->cellid_config.return_buf[k] != 0) {
+					has_data = true;
+					break;
+				}
+			}
+			if (has_data) {
+				memcpy(boot_cellid_cache, panel->cellid_config.return_buf, len);
+				boot_cellid_cache_len = len;
+				boot_cellid_cached = true;
+				pr_info("%s: Successfully cached boot cellid in worker, len=%zd\n", __func__, len);
+				return;
+			}
+		}
+	}
+
+	pr_warn("%s: Failed to read cellid or empty data, rc=%d (retries: %d/%d)\n",
+		__func__, read_rc, boot_cellid_retries, MAX_BOOT_CELLID_RETRIES);
+
+reschedule:
+	if (boot_cellid_retries < MAX_BOOT_CELLID_RETRIES && !has_suspended_resumed) {
+		boot_cellid_retries++;
+		schedule_delayed_work(&boot_cellid_work, msecs_to_jiffies(1500));
+	} else {
+		pr_warn("%s: Stopping retries, reached max limit or suspended\n", __func__);
+	}
+}
+
 static int dsi_display_read_cellid(struct dsi_display *display)
 {
 	struct dsi_display *dsi_display = display;
@@ -7875,14 +7962,21 @@ static ssize_t panelCellId_show(struct device *device,
 	sde_conn = to_sde_connector(conn);
 	dsi_display = sde_conn->display;
 	panel = dsi_display->panel;
-	if(panel->bl_config.bl_level <= 0)
-		return len;
 
-	dsi_display_read_cellid(dsi_display);
+	if (!has_suspended_resumed && boot_cellid_cached) {
+		cellid = boot_cellid_cache;
+		cellid_len = boot_cellid_cache_len;
+		pr_info("%s: returning cached boot cellid\n", __func__);
+	} else {
+		if(panel->bl_config.bl_level <= 0)
+			return len;
 
-	cellid_len = (panel->cellid_config.cellid_rlen > MAX_PANEL_CELLID) ?
-							 MAX_PANEL_CELLID : panel->cellid_config.cellid_rlen;
-	cellid = panel->cellid_config.return_buf;
+		dsi_display_read_cellid(dsi_display);
+
+		cellid_len = (panel->cellid_config.cellid_rlen > MAX_PANEL_CELLID) ?
+								 MAX_PANEL_CELLID : panel->cellid_config.cellid_rlen;
+		cellid = panel->cellid_config.return_buf;
+	}
 
 	for (i = panel->cellid_config.cellid_offset; i< cellid_len; i++) {
 		if (cellid[i]>=0x30 && cellid[i]<=0x39) {
@@ -11752,6 +11846,14 @@ int dsi_display_enable(struct dsi_display *display)
 	if (display->disp_esd_chk_underway)
 		if (dsi_display_chk_esd_recovery(display))
 			goto error;
+
+	if (!has_suspended_resumed && !boot_cellid_cached) {
+		g_dsi_display = display;
+		if (boot_cellid_retries == 0) {
+			INIT_DELAYED_WORK(&boot_cellid_work, boot_cellid_work_func);
+			schedule_delayed_work(&boot_cellid_work, msecs_to_jiffies(2000));
+		}
+	}
 
 	goto error;
 
