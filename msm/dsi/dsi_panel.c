@@ -62,7 +62,6 @@ EXPORT_SYMBOL_GPL(dsi_freq_head);
 #define DCS_COMMAND_THRESHOLD_TIME_US 40
 #define DSI_PANEL_UNKNOWN_PANEL_NAME	"unknown"
 #define DSI_PANEL_PANEL_DEFAULT_VER 	0xffffffffffffffff
-#define BACKLIGHT_LOG_STEP 100
 
 #define DSI_PANEL_DEFAULT_GPIO_RELEASE_DELAY_MS  120
 static struct panel_param_val_map hbm_map[HBM_STATE_NUM] = {
@@ -1072,12 +1071,18 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 	if (panel->bl_config.bl_inverted_dbv)
 		bl_lvl = (((bl_lvl & 0xff) << 8) | (bl_lvl >> 8));
 
-	if (panel->bl_config.bl_dcs_subtype)
+	if (panel->bl_config.bl_dcs_subtype) {
+		if (bl_lvl == 0)
+			pr_info("%s: DCS subtype write bl_lvl=0\n", __func__);
 		rc = mipi_dsi_dcs_subtype_set_display_brightness(dsi,
 			bl_lvl, panel->bl_config.bl_dcs_subtype);
-	else{
+	} else {
 		if (bl->bl_2bytes_enable)
 		    bl_lvl = ((bl_lvl & 0xff00) >> 8) | ((bl_lvl & 0xff) << 8);
+
+		if (panel->bl_config.brightness_updated == 0)
+			pr_info("%s: DCS write brightness=0 (actual payload=0x%x)\n", __func__, bl_lvl);
+
 		rc = mipi_dsi_dcs_set_display_brightness(dsi, bl_lvl);
 		if(panel->bl_config.old_brightness/BACKLIGHT_LOG_STEP !=
 			panel->bl_config.brightness_updated/BACKLIGHT_LOG_STEP){
@@ -1506,7 +1511,7 @@ int dsi_panel_send_param_cmd(struct dsi_panel *panel,
 	{
 		DSI_INFO("(mode=%d): requested value=%d is same. Do nothing\n",
 			param_info->param_idx, param_info->value);
-		rc = 0;
+		rc = 1; /* Return 1 to indicate no change was made */
 	} else {
 		DSI_DEBUG("%s: requested: old=%d new=%d.\n", __func__,
 			panel_param->value, param_info->value);
@@ -1707,7 +1712,7 @@ static int dsi_panel_set_hbm(struct dsi_panel *panel,
 	rc = dsi_panel_send_param_cmd(panel, param_info);
 	if (rc < 0) {
 		DSI_ERR("%s: failed to send param cmds. ret=%d\n", __func__, rc);
-	} else {
+	} else if (rc == 0) {
 		if(lhbm_config->enable){
 			if(lhbm_config->dbv_level > 0) {
 				bl_lvl = lhbm_config->dbv_level;
@@ -9094,6 +9099,9 @@ int dsi_panel_set_brightness_prepare_dcs_cmds(struct dsi_panel *panel,
 		DSI_ERR("invalid params\n");
 		return -EINVAL;
 	}
+
+	if (bl_lvl == 0)
+		pr_info("%s: Preparing DCS command for brightness=0\n", __func__);
 
 	set->cmds = NULL;
 	set->type = DSI_CMD_SET_BRIGHTNESS;

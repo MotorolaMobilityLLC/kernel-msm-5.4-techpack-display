@@ -58,6 +58,8 @@ int dsi_panel_get_index(struct dsi_panel *panel);
 #define DSI_PANEL_MAX_PANEL_LEN        128
 #define MAX_PARAM_NAME 10
 
+#define BACKLIGHT_LOG_STEP             100
+
 #define BRIGHTNESS_HBM_ON	0xFFFFFFFE
 #define BRIGHTNESS_HBM_OFF	(BRIGHTNESS_HBM_ON - 1)
 #define HBM_BRIGHTNESS(value) ((value) == HBM_OFF_STATE ?\
