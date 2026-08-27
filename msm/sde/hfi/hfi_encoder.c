@@ -110,15 +110,9 @@ static bool _hfi_encoder_check_frame_event_trigger(struct sde_encoder_virt *sde_
 	struct sde_kms *sde_kms = sde_encoder_get_kms(&sde_enc->base);
 	struct hfi_encoder *hfi_enc = to_hfi_encoder(sde_enc);
 	struct sde_mdss_cfg *catalog;
-	struct drm_crtc *crtc = sde_enc->base.crtc;
-	u32 lsr_mode = MSM_DISP_LSR_MODE_DISABLED;
 
 	if (!sde_kms || !hfi_enc || !sde_kms->catalog)
 		return true;
-
-	if (crtc && crtc->state)
-		lsr_mode = sde_crtc_get_property(to_sde_crtc_state(crtc->state),
-				CRTC_PROP_LSR_MODE);
 
 	/*
 	 * When LSR is running, DCP triggers scan start events for reprojection commits
@@ -127,8 +121,7 @@ static bool _hfi_encoder_check_frame_event_trigger(struct sde_encoder_virt *sde_
 	 */
 	catalog = sde_kms->catalog;
 	if (test_bit(SDE_FEATURE_FRAME_SEQ_CHECK, catalog->features) &&
-			!sde_encoder_is_wb_display(&sde_enc->base) &&
-			(lsr_mode == MSM_DISP_LSR_MODE_ENABLED)) {
+			!sde_encoder_is_wb_display(&sde_enc->base)) {
 		int cnt = atomic_read(&hfi_enc->hfi_frame_done_cnt);
 		int seqno = atomic_read(&hfi_enc->hfi_frame_done_seqno);
 		bool release_fence_signal;
