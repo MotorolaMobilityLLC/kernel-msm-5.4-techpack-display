@@ -3143,3 +3143,68 @@ error_buff:
 
 	return rc;
 }
+
+int boe_ili97712a_gamma_recomp_update_shared_memory(struct dsi_display *display)
+{
+	struct dsi_display_hfi *display_hfi;
+	struct dsi_panel *panel;
+	struct dsi_panel_timing_caps *dummy_caps = NULL;
+	void *tx_cmd_buf_vaddr;
+	void *hfi_buff_vaddr;
+	int i;
+	int rc = 0;
+
+	if (!display || !display->panel || !display->dsi_hfi_info)
+		return -EINVAL;
+
+	panel = display->panel;
+	display_hfi = display->dsi_hfi_info;
+
+	if (!display_hfi->shared_addr_map || !display_hfi->shared_addr_map->local_addr || !display->vaddr) {
+		DSI_ERR("[%s] Shared memory buffers not mapped, cannot update\n", panel->name);
+		return -EINVAL;
+	}
+
+	dummy_caps = kzalloc(sizeof(*dummy_caps), GFP_KERNEL);
+	if (!dummy_caps) {
+		DSI_ERR("[%s] Failed to allocate dummy_caps\n", panel->name);
+		return -ENOMEM;
+	}
+
+	DSI_INFO("[%s] Updating recalculated gamma commands in shared DMA memory...\n", panel->name);
+
+	/* Acquire the lock before modifying shared state offsets */
+	mutex_lock(&display_hfi->rt_dcs_cmd_lock);
+
+	/* Reset offsets so we write from the exact same starting points */
+	display_hfi->running_hfi_offset = 0;
+	display_hfi->running_sde_offset = 0;
+
+	hfi_buff_vaddr = display_hfi->shared_addr_map->local_addr;
+	tx_cmd_buf_vaddr = display->vaddr;
+
+	for (i = 0; i < panel->num_display_modes; i++) {
+		memset(dummy_caps, 0, sizeof(*dummy_caps));
+		rc = hfi_panel_fill_dcs_cmds(display, display->modes[i].priv_info, dummy_caps,
+					&tx_cmd_buf_vaddr, &hfi_buff_vaddr);
+		if (rc) {
+			DSI_ERR("[%s] Failed to pack commands into memory, rc=%d\n", panel->name, rc);
+			break;
+		}
+	}
+
+	/* Update custom DCS bases to maintain consistency for any runtime custom registrations */
+	display_hfi->rt_custom_dcs_cmd_hfi_base = display_hfi->running_hfi_offset;
+
+	mutex_unlock(&display_hfi->rt_dcs_cmd_lock);
+
+	kfree(dummy_caps);
+
+	/* Flush the CPU cache for the GEM buffer so that DCP can immediately see the update in RAM */
+	msm_gem_sync(display->tx_cmd_buf);
+
+	if (!rc)
+		DSI_INFO("[%s] Shared DMA memory updated successfully (no HFI commands sent)\n", panel->name);
+
+	return rc;
+}

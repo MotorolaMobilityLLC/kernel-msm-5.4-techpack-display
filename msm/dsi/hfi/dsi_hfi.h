@@ -365,6 +365,7 @@ int dsi_display_hfi_send_cmd_buf(struct dsi_display *display,
  * Return: error code.
  */
 int dsi_hfi_panel_init(struct dsi_display *display, struct dsi_panel *panel);
+int boe_ili97712a_gamma_recomp_update_shared_memory(struct dsi_display *display);
 
 /**
  * dsi_display_hfi_register_pwr_supplies() - register power supplies with hfi

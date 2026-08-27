@@ -1973,10 +1973,10 @@ int boe_ili97712a_gamma_recomp_init(struct dsi_display *display)
 		// Update in-memory command sets across all modes once
 		boe_ili97712a_update_cmd_sets(panel, display, g_r1, g_r1_new, g_r2, g_r2_new, g_r3, g_r3_new, g_r4, g_r4_new);
 
-		// Package and send the updated initialization sets to DCP's buffer using native API
-		read_rc = dsi_hfi_panel_init(display, panel);
+		/* Overwrite the shared DMA memory buffers in-place (no HFI commands sent to DCP, completely safe!) */
+		read_rc = boe_ili97712a_gamma_recomp_update_shared_memory(display);
 		if (read_rc) {
-			DSI_ERR("[%s] Failed to send updated panel init to DCP, rc=%d\n", panel->name, read_rc);
+			DSI_ERR("[%s] Failed to update calculated gamma in shared DMA memory, rc=%d\n", panel->name, read_rc);
 			mutex_unlock(&panel->panel_lock);
 			return read_rc;
 		}
