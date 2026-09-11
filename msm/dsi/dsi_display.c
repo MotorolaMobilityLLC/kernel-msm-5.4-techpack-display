@@ -353,7 +353,6 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	// if bl_dirty_change, will sent backlight dcs with vhm update
 	if (sde_conn->bl_dirty_change) {
 		rc = 0;
-		sde_conn->bl_dirty_value = bl_temp;
 
 		/* Update panel caches that are skipped due to early return for HFI */
 		if (panel->lhbm_config.enable)
@@ -361,12 +360,22 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		panel->bl_lvl_during_hbm = bl_temp;
 		panel->bl_config.brightness_updated = bl_temp;
 
-		/* Update old_brightness and log for HFI mode */
-		if (panel->bl_config.old_brightness / BACKLIGHT_LOG_STEP != panel->bl_config.brightness_updated / BACKLIGHT_LOG_STEP) {
-			pr_info("set_backlight HFI write lvl:brightness_updated = %u old_brightness = %u\n",
-				panel->bl_config.brightness_updated, panel->bl_config.old_brightness);
+		if (panel->param_cmds &&
+				panel->param_cmds[PARAM_HBM_ID].is_supported &&
+				panel->param_cmds[PARAM_HBM_ID].value != HBM_OFF_STATE) {
+			sde_conn->bl_dirty_change = false;
+			pr_info("HBM is on (HFI mode).. ignore setting backlight. bl_vl=%d\n",
+				panel->bl_lvl_during_hbm);
+		} else {
+			sde_conn->bl_dirty_value = bl_temp;
+
+			/* Update old_brightness and log for HFI mode */
+			if (panel->bl_config.old_brightness / BACKLIGHT_LOG_STEP != panel->bl_config.brightness_updated / BACKLIGHT_LOG_STEP) {
+				pr_info("set_backlight HFI write lvl:brightness_updated = %u old_brightness = %u\n",
+					panel->bl_config.brightness_updated, panel->bl_config.old_brightness);
+			}
+			panel->bl_config.old_brightness = panel->bl_config.brightness_updated;
 		}
-		panel->bl_config.old_brightness = panel->bl_config.brightness_updated;
 
 		goto error;
 	}
