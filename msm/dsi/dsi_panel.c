@@ -1788,6 +1788,71 @@ static int dsi_panel_set_dc(struct dsi_panel *panel,
 	return rc;
 };
 
+int dsi_panel_send_apl_cmd_direct(struct dsi_panel *panel, int target_apl_state)
+{
+	int rc = 0;
+	struct panel_param_val_map *param_map;
+	struct panel_param_val_map *param_map_state;
+	struct panel_param *panel_param;
+
+	if (!panel || !panel->param_cmds) {
+		DSI_ERR("%s: invalid panel or param_cmds.\n", __func__);
+		return -EINVAL;
+	}
+
+	panel_param = &panel->param_cmds[PARAM_APL_ID];
+	if (!panel_param->is_supported) {
+		DSI_WARN("%s: APL feature is not supported on this panel.\n", __func__);
+		return -ENOTSUPP;
+	}
+
+	param_map = panel_param->val_map;
+	if (!param_map) {
+		DSI_ERR("%s: APL val_map is NULL.\n", __func__);
+		return -EINVAL;
+	}
+
+	DSI_INFO("%s: [%s], target_apl_state=%d, current_cached=%d, current_physical=%d\n",
+	        __func__, panel->name, target_apl_state, panel_param->value, panel->apl_state);
+
+	mutex_lock(&panel->panel_lock);
+
+	if (!panel->panel_initialized) {
+		rc = -ENODEV;
+		goto end;
+	}
+
+	if (target_apl_state >= panel_param->val_max)
+		target_apl_state = panel_param->val_max - 1;
+
+	/* For APL, we trust the deduplication already performed in dsi_panel_set_apl_mode.
+	 * To ensure physical and cached states are always in sync, we directly send the command
+	 * and update both states.
+	 */
+	param_map_state = &param_map[target_apl_state];
+
+	if (!param_map_state->cmds || !param_map_state->cmds->cmds) {
+		DSI_ERR("Invalid APL cmds or cmds->cmds\n");
+		rc = -EINVAL;
+		goto end;
+	}
+
+	rc = dsi_panel_tx_send_param_cmd(panel, param_map_state);
+	if (rc < 0) {
+		DSI_ERR("%s: failed to set APL cmd\n", __func__);
+		goto end;
+	}
+
+	/* Update both cached value and physical state on successful command transfer */
+	panel_param->value = target_apl_state;
+	panel->apl_state = target_apl_state;
+	pr_info("%s: updated APL cached=%d, physical=%d\n", __func__, panel_param->value, panel->apl_state);
+
+end:
+	mutex_unlock(&panel->panel_lock);
+	return rc;
+}
+
 static int dsi_panel_set_apl_mode(struct dsi_panel *panel,
                         struct msm_param_info *param_info)
 {
@@ -1853,8 +1918,8 @@ static int dsi_panel_set_apl_mode(struct dsi_panel *panel,
 	/* 7. Save to curAPLModeParaInfo */
 	memcpy(&panel->curAPLModeParaInfo, &local_param_info, sizeof(struct msm_param_info));
 
-	/* 8. Send command to the panel */
-	rc = dsi_panel_send_param_cmd(panel, &local_param_info);
+	/* 8. Send command to the panel using dedicated APL send function */
+	rc = dsi_panel_send_apl_cmd_direct(panel, target_apl_state);
 	if (rc < 0)
 		DSI_ERR("%s: failed to send APL param cmds. ret=%d\n", __func__, rc);
 
@@ -10247,16 +10312,8 @@ error:
 		dsi_panel_send_param_cmd(panel, &panel->curDCModeParaInfo);
 	}
 	if(panel->apl_state) {
-		struct msm_param_info apl_param_info;
-
 		DSI_INFO("-: ensure apl mode is set\n");
-		panel->apl_state = APL_OFF_STATE;
-		if (panel->param_cmds)
-			panel->param_cmds[PARAM_APL_ID].value = APL_OFF_STATE;
-
-		apl_param_info.param_idx = PARAM_APL_ID;
-		apl_param_info.value = APL_ON_STATE;
-		dsi_panel_send_param_cmd(panel, &apl_param_info);
+		dsi_panel_send_apl_cmd_direct(panel, APL_ON_STATE);
 	}
 	return rc;
 }

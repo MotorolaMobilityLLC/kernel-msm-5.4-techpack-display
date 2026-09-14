@@ -942,6 +942,8 @@ int dsi_panel_set_param(struct dsi_panel *panel,
 int dsi_panel_send_param_cmd(struct dsi_panel *panel,
 			struct msm_param_info *param_info);
 
+int dsi_panel_send_apl_cmd_direct(struct dsi_panel *panel, int target_apl_state);
+
 int dsi_panel_set_partition_refreshrate(struct dsi_panel *panel,
 				struct sde_partition_refreshrate *prr_info);
 
