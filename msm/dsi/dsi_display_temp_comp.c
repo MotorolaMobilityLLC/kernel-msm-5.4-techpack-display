@@ -25,6 +25,11 @@ static int dsi_display_temp_comp_send_cmds(struct dsi_display *display, int bin)
 
 	panel = display->panel;
 
+	if (!panel->panel_initialized) {
+		DSI_INFO("MOT_TEMP_COMP: [%s] panel not initialized, skip\n", display->name);
+		return 0;
+	}
+
 	if (!display->temp_comp_enabled || !display->temp_comp_command ||
 	    !display->temp_comp_cmds)
 		return 0;
