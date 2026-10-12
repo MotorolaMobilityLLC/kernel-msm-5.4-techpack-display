@@ -10,6 +10,8 @@
 #include <linux/component.h>
 #include <linux/clk.h>
 #include <linux/pm_domain.h>
+#include <linux/string.h>
+#include <drm/drm_edid.h>
 
 #include "msm_drv.h"
 #include "hfi_msm_drv.h"
@@ -1870,11 +1872,44 @@ static int dp_mgr_hfi_get_modes(struct dp_client *client, int panel_id,
 
 	/* If no override is enabled, expose all HFI modes. */
 	if (!hfi->mode_ovr.enabled) {
+		int preferred_idx = 0;
+		char monitor_name[32] = {0};
+
+		/* Project-specific: for P32p-30, pick highest resolution mode with >= 60Hz */
+		if (edid_ctrl && edid_ctrl->edid) {
+			drm_edid_get_monitor_name(edid_ctrl->edid, monitor_name, sizeof(monitor_name));
+			/* print monitor name once when extral display unchanged to avoid screen flooding.*/
+			static char last_name[32] = {0};
+			if (strcmp(last_name, monitor_name) != 0) {
+				strscpy(last_name, monitor_name, sizeof(last_name));
+				DP_INFO("DP%d: EDID monitor name: \"%s\"\n",
+					hfi->stream_id, monitor_name);
+			}
+			if (strstr(monitor_name, "P32p-30")) {
+				u32 max_pixels = 0;
+				for (i = 0; i < hfi->mode_count; i++) {
+					m = &hfi->mode_list[i].base;
+					u32 pixels = m->h_active * m->v_active;
+
+					if (m->refresh_rate >= 60 && pixels > max_pixels) {
+						max_pixels = pixels;
+						preferred_idx = i;
+					}
+				}
+				if (max_pixels > 0)
+					DP_INFO("DP%d: %s preferred mode[%d]: %ux%u@%uHz\n",
+						hfi->stream_id, monitor_name, preferred_idx,
+						hfi->mode_list[preferred_idx].base.h_active,
+						hfi->mode_list[preferred_idx].base.v_active,
+						hfi->mode_list[preferred_idx].base.refresh_rate);
+			}
+		}
+
 		/* Add modes from HFI mode list instead of raw EDID */
 		for (i = 0; i < hfi->mode_count; i++) {
 			m = &hfi->mode_list[i].base;
 
-			if (_add_drm_mode(connector, m, (i == 0)))
+			if (_add_drm_mode(connector, m, (i == preferred_idx)))
 				continue;
 			cnt++;
 			DP_DEBUG("DP%d:conn%d: Mode[%d]: %ux%u@%uHz\n", hfi->stream_id,
@@ -2004,7 +2039,7 @@ static void dp_mgr_hfi_handle_dp_info(struct dp_hfi *hfi, void *payload, u32 siz
 	for (i = 0; i < hfi->mode_count; i++) {
 		mode = &hfi->mode_list[i].base;
 
-		DP_DEBUG("DP%d: Mode[%d]: %ux%u@%uHz hb:(%u %u %u) vb:(%u %u %u)\n", hfi->stream_id,
+		DP_INFO("DP%d: Mode[%d]: %ux%u@%uHz hb:(%u %u %u) vb:(%u %u %u)\n", hfi->stream_id,
 				i, mode->h_active, mode->v_active, mode->refresh_rate,
 				mode->h_front_porch, mode->h_sync_width, mode->h_back_porch,
 				mode->v_front_porch, mode->v_sync_width, mode->v_back_porch);
