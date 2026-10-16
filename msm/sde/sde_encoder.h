@@ -648,6 +648,7 @@ struct sde_encoder_virt {
 	atomic_t pending_commit_cnt;
 	void (*crtc_frame_event_cb)(void *data, u32 event, ktime_t ts);
 	struct sde_kms_frame_event_cb_data crtc_frame_event_cb_data;
+	struct mutex power_event_lock;
 	void (*crtc_power_event_cb)(void *data, u32 event);
 	struct sde_kms_frame_event_cb_data crtc_power_event_cb_data;
 

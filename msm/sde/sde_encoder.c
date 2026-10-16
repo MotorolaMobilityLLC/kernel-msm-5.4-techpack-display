@@ -5233,10 +5233,12 @@ void sde_encoder_register_display_power_event_callback(struct drm_encoder *drm_e
 
 	enable = power_event_cb ? true : false;
 
+	mutex_lock(&sde_enc->power_event_lock);
 	sde_enc->crtc_power_event_cb = power_event_cb;
 	sde_enc->crtc_power_event_cb_data.crtc = crtc;
 	sde_enc->crtc_power_event_cb_data.connector = sde_encoder_get_connector(drm_enc->dev,
 			drm_enc);
+	mutex_unlock(&sde_enc->power_event_lock);
 
 	disp_op = sde_encoder_get_disp_op(drm_enc);
 	/* Register for idle event power notification */
@@ -9099,6 +9101,7 @@ struct drm_encoder *sde_encoder_init_with_ops(struct drm_device *dev,
 		sde_enc->ops = *ops;
 
 	mutex_init(&sde_enc->enc_lock);
+	mutex_init(&sde_enc->power_event_lock);
 	ret = sde_encoder_setup_display(sde_enc, sde_kms, disp_info,
 			&drm_enc_mode);
 	if (ret)

@@ -237,6 +237,8 @@ static void hfi_encoder_power_event_callback(struct hfi_encoder *hfi_enc, void *
 	struct sde_encoder_virt *sde_enc;
 	struct hfi_display_power_event_data *payload_data;
 	enum hfi_display_power_mode power_state;
+	void (*power_event_cb)(void *, u32 event);
+	struct sde_kms_frame_event_cb_data cb_data;
 
 	if (!hfi_enc || !payload)
 		return;
@@ -246,16 +248,28 @@ static void hfi_encoder_power_event_callback(struct hfi_encoder *hfi_enc, void *
 	power_state = payload_data->power_state;
 
 	sde_enc = hfi_enc->sde_base;
-	if (sde_enc && sde_enc->crtc_power_event_cb) {
+	if (!sde_enc)
+		return;
+
+	/*
+	 * Take power_event_lock to safely snapshot the callback pointer and
+	 * its associated data. This prevents a race with
+	 * sde_encoder_register_display_power_event_callback() which may clear
+	 * crtc_power_event_cb (disable/suspend path) concurrently, causing a NULL
+	 * dereference or use-after-free mem abort.
+	 */
+	mutex_lock(&sde_enc->power_event_lock);
+	power_event_cb = sde_enc->crtc_power_event_cb;
+	cb_data = sde_enc->crtc_power_event_cb_data;
+	mutex_unlock(&sde_enc->power_event_lock);
+
+	if (power_event_cb) {
 		if (power_state == HFI_MODE_DPMS_OFF) {
 			sde_encoder_pm_qos_remove_request(&sde_enc->base);
-			sde_enc->crtc_power_event_cb(&sde_enc->crtc_power_event_cb_data,
-					SDE_POWER_EVENT_PRE_DISABLE);
-			sde_enc->crtc_power_event_cb(&sde_enc->crtc_power_event_cb_data,
-					SDE_POWER_EVENT_POST_DISABLE);
+			power_event_cb(&cb_data, SDE_POWER_EVENT_PRE_DISABLE);
+			power_event_cb(&cb_data, SDE_POWER_EVENT_POST_DISABLE);
 		} else if (power_state == HFI_MODE_DPMS_ON) {
-			sde_enc->crtc_power_event_cb(&sde_enc->crtc_power_event_cb_data,
-					SDE_POWER_EVENT_POST_ENABLE);
+			power_event_cb(&cb_data, SDE_POWER_EVENT_POST_ENABLE);
 			sde_encoder_pm_qos_add_request(&sde_enc->base);
 		}
 	}
